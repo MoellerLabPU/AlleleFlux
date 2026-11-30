@@ -273,8 +273,8 @@ from alleleflux.scripts.analysis.ani.null_model import build_error_model
 from alleleflux.scripts.analysis.baseline_presence import Timepoints
 from alleleflux.scripts.analysis.gene_de_novo import (
     RISE_COLUMNS,
+    SiteEvidenceGatherer,
     classify_cage_rises,
-    gather_site_evidence,
     is_event,
 )
 
@@ -363,6 +363,17 @@ def _turnover(verdicts):
             ],
         }
     )
+
+
+def gather_site_evidence(batches, rises, *, model, min_freq, min_cov):
+    """Every frame of ``batches`` through one ``SiteEvidenceGatherer``: what the
+    worker does when it keeps every candidate row (no site dropped)."""
+    gatherer = SiteEvidenceGatherer(
+        rises, model=model, min_freq=min_freq, min_cov=min_cov
+    )
+    for batch in batches:
+        gatherer.add(batch)
+    return gatherer.finish()
 
 
 def _classify_rows(
@@ -1915,3 +1926,223 @@ class TestGeneDeNovoCLI:
         done = _run_cli(run, str(tmp_path / "out"), "--strain_gate", "carrier")
         assert done.returncode != 0
         assert "--turnover_dir" in done.stderr
+
+
+# ---------------------------------------------------------------------------
+# Reading less: the later timepoint first, and one pass per file
+# ---------------------------------------------------------------------------
+
+from collections import Counter
+
+from alleleflux.scripts.analysis import gene_de_novo as gene_de_novo_module
+from alleleflux.scripts.utilities import cache_io as cache_io_module
+
+
+class TestLaterTimepointFirst:
+    """Most candidate rises end as "not present later": no mouse of the cage
+    carries the letter at the later timepoint.  That is decided from the later
+    timepoint's rows alone, so they are read first and the other timepoints
+    are then read only at the sites where some rise still needs a baseline."""
+
+    def _gatherer(self, rises):
+        return SiteEvidenceGatherer(
+            pd.DataFrame(rises), model=MODEL, min_freq=0.05, min_cov=5
+        )
+
+    @staticmethod
+    def _positions(sites):
+        assert list(sites.columns) == ["contig", "position"]
+        return sorted(sites["position"].tolist())
+
+    def test_a_site_nobody_carries_later_needs_no_baseline(self):
+        counts = _background([2000, 2100], tps=("post",))
+        counts[("m1", "post", 2000)] = (20, 0, 0, 20)  # m1 carries T at 2000
+        gatherer = self._gatherer(
+            [_rise("cageA", "fat", 2000), _rise("cageA", "fat", 2100)]
+        )
+        gatherer.add(_rows(counts))
+        assert self._positions(gatherer.sites_needing_a_baseline("post")) == [2000]
+
+    def test_a_carrier_in_another_cage_does_not_count(self):
+        counts = _background([2000], tps=("post",))
+        counts[("m3", "post", 2000)] = (20, 0, 0, 20)  # m3 lives in cageB
+        gatherer = self._gatherer([_rise("cageA", "fat", 2000)])  # the rise: cageA
+        gatherer.add(_rows(counts))
+        assert self._positions(gatherer.sites_needing_a_baseline("post")) == []
+
+    def test_a_carrier_of_another_letter_does_not_count(self):
+        counts = _background([2000], tps=("post",))
+        counts[("m1", "post", 2000)] = (20, 0, 20, 0)  # m1 carries G, the rise is T
+        gatherer = self._gatherer([_rise("cageA", "fat", 2000, "T")])
+        gatherer.add(_rows(counts))
+        assert self._positions(gatherer.sites_needing_a_baseline("post")) == []
+
+    def test_a_carrier_at_the_earlier_timepoint_does_not_count(self):
+        counts = _background([2000])  # pre and post
+        counts[("m1", "pre", 2000)] = (20, 0, 0, 20)  # carried BEFORE, not later
+        gatherer = self._gatherer([_rise("cageA", "fat", 2000)])
+        gatherer.add(_rows(counts))
+        assert self._positions(gatherer.sites_needing_a_baseline("post")) == []
+
+    def test_a_site_without_any_later_row_is_still_read_elsewhere(self):
+        """No later-timepoint row at 2100: whether the site has a row at all
+        (then "not present later") or none (then a broken input that must stop
+        the run) can only be told from the other files, so it stays wanted."""
+        counts = _background([2000], tps=("post",))
+        gatherer = self._gatherer(
+            [_rise("cageA", "fat", 2000), _rise("cageA", "fat", 2100)]
+        )
+        gatherer.add(_rows(counts))
+        assert self._positions(gatherer.sites_needing_a_baseline("post")) == [2100]
+
+    def test_reading_less_gives_the_same_verdict_table(self):
+        """Random reads at pre, mid and post.  Once every row is gathered; once
+        the post rows first and then, of pre and mid, only the rows at the
+        sites that still need a baseline.  Every column of the verdict table
+        must be identical, blocks and the third label included."""
+        rng = np.random.default_rng(5)
+        positions = list(range(100, 160))
+        counts = {}
+        for m in MICE:
+            for tp in ("pre", "mid", "post"):
+                for p in positions:
+                    depth = int(rng.choice([2, 8, 20, 40, 60]))
+                    other = rng.integers(0, 4, size=3) * (rng.random(3) < 0.08)
+                    counts[(m, tp, p)] = (
+                        max(depth - int(other.sum()), 0),
+                        int(other[0]),
+                        int(other[1]),
+                        int(other[2]),
+                    )
+        rises = pd.DataFrame(
+            [
+                _rise(rep, group, p, allele)
+                for p in positions
+                for (rep, group) in [
+                    ("cageA", "fat"),
+                    ("cageB", "fat"),
+                    ("cageC", "ctl"),
+                ]
+                for allele in ("C", "G", "T")
+            ]
+        )
+        rows, sheet = _rows(counts), _sheet_with_mid()
+        knobs = dict(
+            mag_id="M",
+            tps=TPS,
+            scope="cohort",
+            window_bp=1000,
+            max_neighbours=0,  # the cluster rule ON
+            strain_gate="none",
+            min_determined_carriers=1,
+            turnover=None,
+            pre_treatment=["pre"],
+        )
+        everything = gather_site_evidence(
+            [rows], rises, model=MODEL, min_freq=0.05, min_cov=5
+        )
+        whole = classify_cage_rises(rises, everything, sheet, **knobs)
+
+        gatherer = self._gatherer(rises)
+        gatherer.add(rows[rows["timepoint"] == "post"])
+        needed = gatherer.sites_needing_a_baseline("post")
+        wanted = set(zip(needed["contig"], needed["position"]))
+        others = rows[rows["timepoint"] != "post"]
+        at_wanted = [
+            (c, p) in wanted for c, p in zip(others["contig"], others["position"])
+        ]
+        gatherer.add(others[at_wanted])
+        less = gatherer.finish()
+        pd.testing.assert_frame_equal(
+            whole, classify_cage_rises(rises, less, sheet, **knobs)
+        )
+        # the case is not trivial: some sites dropped, some kept, fewer rows
+        # held, and several different labels in the table
+        assert 0 < len(needed) < len(positions)
+        assert less.n_rows < everything.n_rows
+        assert len(set(whole["origin"])) >= 4
+
+    def test_each_cache_file_is_read_once_and_the_others_only_where_needed(
+        self, tmp_path, monkeypatch
+    ):
+        """The whole command on a run with three timepoints (pre, post and a
+        witness at mid) and one extra rise nobody carries later (T at 700 in
+        cage A).  The later timepoint's file is read first, for all 4
+        candidate sites; pre and mid are then asked for the 3 sites that
+        still need a baseline; and no file is opened twice (the readable-bases
+        count and the candidates share one pass)."""
+        run = _write_run(tmp_path / "run")
+        _add_witness_sample(run)
+        mean_change = os.path.join(
+            run, "allele_analysis", "M1_allele_frequency_changes_mean.parquet"
+        )
+        table = pd.read_parquet(mean_change)
+        noise = pd.DataFrame(
+            [("M1_c1", "", 700, "A", "trt", -0.5, 0.5, 0.0, 0.0, 1)],
+            columns=table.columns,
+        )
+        pd.concat([table, noise], ignore_index=True).to_parquet(
+            mean_change, index=False
+        )
+
+        opened, asked = [], []
+        real_open, real_views = cache_io_module._open, cache_io_module.iter_cache_views
+
+        def counting_open(cache_dir, mag_id, timepoint):
+            opened.append(timepoint)
+            return real_open(cache_dir, mag_id, timepoint)
+
+        def recording_views(cache_dir, mag_id, timepoint, views):
+            for view in views.values():
+                if view.get("sites") is not None:
+                    asked.append((timepoint, len(view["sites"])))
+            return real_views(cache_dir, mag_id, timepoint, views)
+
+        monkeypatch.setattr(cache_io_module, "_open", counting_open)
+        monkeypatch.setattr(cache_io_module, "iter_cache_views", recording_views)
+        monkeypatch.setattr(gene_de_novo_module, "iter_cache_views", recording_views)
+        # the workers run in this process, so the recorders above see them
+        monkeypatch.setattr(
+            gene_de_novo_module,
+            "run_in_worker_pool",
+            lambda func, jobs, cpus: (func(job) for job in jobs),
+        )
+        monkeypatch.setattr(gene_de_novo_module, "setup_logging", lambda: None)
+        out = str(tmp_path / "out")
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "alleleflux-gene-de-novo",
+                "--comparison",
+                "pre_post-trt_ctl",
+                "--cache_dir",
+                os.path.join(run, "allele_freq_cache"),
+                "--allele_analysis_dir",
+                os.path.join(run, "allele_analysis"),
+                "--metadata",
+                os.path.join(run, "metadata.tsv"),
+                "--prodigal_fasta",
+                os.path.join(run, "ref", "genes.fna"),
+                "--fasta",
+                os.path.join(run, "ref", "mags.fasta"),
+                "--mag_mapping",
+                os.path.join(run, "ref", "mag_mapping.tsv"),
+                "--output_dir",
+                out,
+                "--min_cages",
+                "2",
+                "--cpus",
+                "1",
+                "--strain_gate",
+                "none",
+            ],
+        )
+        assert gene_de_novo_module.main() == 0
+
+        assert Counter(opened) == {"pre": 1, "post": 1, "mid": 1}
+        assert asked[0] == ("post", 4)  # the later timepoint first, every candidate
+        assert sorted(asked[1:]) == [("mid", 3), ("pre", 3)]
+        assert _origin_at(out, 700) == "not_present_later"
+        assert _origin_at(out, 150) == "standing_variation"  # the witness at mid
+        assert _origin_at(out, 250) == "de_novo"

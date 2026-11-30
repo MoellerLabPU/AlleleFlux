@@ -218,3 +218,211 @@ def test_zero_row_cache_has_no_samples_and_no_sites(cache):
     with_mid = load_cache_sites(cache, "MAG_A", ["pre", "mid", "end"])
     without = load_cache_sites(cache, "MAG_A", ["pre", "end"])
     pd.testing.assert_frame_equal(with_mid, without)
+
+
+# ---------------------------------------------------------------------------
+# Site matching with integers, and several readings of one pass
+# ---------------------------------------------------------------------------
+
+import numpy as np
+
+from alleleflux.scripts.utilities import cache_io
+from alleleflux.scripts.utilities.cache_io import (
+    SiteMatcher,
+    iter_cache_batches,
+    iter_cache_views,
+)
+
+
+def _key_batch(contigs, positions, as_dictionary=False, position_type=pa.int32()):
+    """A record batch with the two site columns, contig stored either way."""
+    contig = pa.array(contigs, type=pa.string())
+    if as_dictionary:
+        contig = contig.dictionary_encode()
+    return pa.record_batch(
+        {"contig": contig, "position": pa.array(positions, type=position_type)}
+    )
+
+
+def _sites(pairs):
+    return pd.DataFrame(pairs, columns=["contig", "position"])
+
+
+class TestSiteMatcher:
+    """ "Is this row at one of the wanted sites?" answered for a whole batch
+    with integer comparisons.  The answer must be exactly the row-by-row one:
+    the pair (contig, position) is among the wanted pairs."""
+
+    @pytest.mark.parametrize("as_dictionary", [False, True])
+    def test_agrees_with_a_row_by_row_lookup_on_random_rows(self, as_dictionary):
+        names = ["c1", "c2", "c10", "7", "long_contig_name_3"]
+        matched = 0
+        for seed in range(25):
+            rng = np.random.default_rng(seed)
+            contigs = rng.choice(names, size=400).tolist()
+            positions = rng.integers(0, 60, size=400).tolist()
+            # wanted: 40 random pairs, some on a contig the batch never shows
+            wanted = {
+                (str(rng.choice(names + ["absent"])), int(rng.integers(0, 60)))
+                for _ in range(40)
+            }
+            got = SiteMatcher(_sites(sorted(wanted))).mask(
+                _key_batch(contigs, positions, as_dictionary)
+            )
+            expected = [(c, p) in wanted for c, p in zip(contigs, positions)]
+            assert got.dtype == bool and got.tolist() == expected
+            matched += sum(expected)
+        assert matched > 100  # the comparison is not vacuous
+
+    def test_the_same_position_on_another_contig_is_not_a_match(self):
+        got = SiteMatcher(_sites([("c1", 5)])).mask(
+            _key_batch(["c1", "c2", "c1"], [5, 5, 6])
+        )
+        assert got.tolist() == [True, False, False]
+
+    def test_contig_names_compare_as_text(self):
+        """A sites table whose contig column was read as numbers still finds
+        the cache's text contig "7" (labels are compared as text everywhere)."""
+        got = SiteMatcher(_sites([(7, 3)])).mask(_key_batch(["7", "70"], [3, 3]))
+        assert got.tolist() == [True, False]
+
+    def test_positions_far_apart_do_not_collide(self):
+        """One wanted position is 0, another a million million: packing the
+        pair into one number must not make (c2, 0) look like a wanted site."""
+        big = 10**12
+        matcher = SiteMatcher(_sites([("c1", 0), ("c2", big)]))
+        batch = _key_batch(
+            ["c1", "c2", "c1", "c2", "c1"],
+            [0, 0, big, big, 5],
+            position_type=pa.int64(),
+        )
+        assert matcher.mask(batch).tolist() == [True, False, False, True, False]
+
+    def test_no_wanted_site_matches_nothing(self):
+        matcher = SiteMatcher(_sites([]))
+        assert matcher.mask(_key_batch(["c1"], [1])).tolist() == [False]
+        assert matcher.n_sites == 0
+
+    def test_an_empty_batch_gives_an_empty_mask(self):
+        got = SiteMatcher(_sites([("c1", 1)])).mask(_key_batch([], []))
+        assert got.tolist() == []
+
+    def test_a_row_without_a_position_raises(self):
+        """The cache writer never leaves a position blank; a blank one would
+        silently turn into a number, so it stops the read."""
+        with pytest.raises(ValueError, match="position"):
+            SiteMatcher(_sites([("c1", 1)])).mask(_key_batch(["c1", "c1"], [1, None]))
+
+
+@pytest.fixture
+def three_sample_cache(tmp_path):
+    """One file, one row group per sample (as the cache writer makes them)."""
+    d = str(tmp_path / "allele_freq_cache")
+    write_cache_in_batches(
+        d,
+        "MAG_A",
+        "pre",
+        [
+            [("c1", p, "s1_pre", "20", "m1", 10 + p, 0, 0, 0) for p in (1, 2, 3, 4)],
+            [("c1", p, "s2_pre", "40", "m2", 0, 0, 20 + p, 0) for p in (1, 2, 3)],
+            [("c1", p, "s3_pre", "40", "m3", 30 + p, 0, 0, 1) for p in (2, 4)],
+        ],
+    )
+    return d
+
+
+def _count_opens(monkeypatch):
+    """Record every cache file that is opened from here on."""
+    opened = []
+    real_open = cache_io._open
+
+    def counting_open(cache_dir, mag_id, timepoint):
+        opened.append((mag_id, timepoint))
+        return real_open(cache_dir, mag_id, timepoint)
+
+    monkeypatch.setattr(cache_io, "_open", counting_open)
+    return opened
+
+
+class TestSeveralReadingsOfOnePass:
+    """A caller that needs two different slices of one cache file (every row
+    of some samples AND the rows at some sites) gets both from ONE read."""
+
+    def test_one_pass_gives_what_two_separate_reads_give(
+        self, three_sample_cache, monkeypatch
+    ):
+        d = three_sample_cache
+        sites = _sites([("c1", 2), ("c1", 4)])
+        views = {
+            "coverage": dict(
+                sample_ids=["s1_pre", "s3_pre"], columns=["total_coverage"]
+            ),
+            "candidates": dict(sites=sites, columns=["A", "G", "group"]),
+        }
+        # the two separate reads, before the opens are counted
+        expected = {
+            "coverage": load_cache_sites(
+                d,
+                "MAG_A",
+                ["pre"],
+                sample_ids=["s1_pre", "s3_pre"],
+                columns=["total_coverage"],
+            ),
+            "candidates": load_cache_sites(
+                d, "MAG_A", ["pre"], sites=sites, columns=["A", "G", "group"]
+            ),
+        }
+        opened = _count_opens(monkeypatch)
+        per_batch = list(iter_cache_views(d, "MAG_A", "pre", views))
+        assert opened == [("MAG_A", "pre")]  # the file was opened once
+        for name in views:
+            got = pd.concat(
+                [got[name] for got in per_batch if name in got], ignore_index=True
+            )
+            pd.testing.assert_frame_equal(got, expected[name])
+        # 6 rows of two samples; 5 rows at the two sites over three samples
+        assert len(expected["coverage"]) == 6 and len(expected["candidates"]) == 5
+
+    def test_a_reading_with_no_row_in_a_batch_is_left_out(self, three_sample_cache):
+        """Sample s2 has no row at position 4, and is not a coverage sample:
+        its batch yields nothing at all; no empty frame is handed out."""
+        views = {
+            "coverage": dict(sample_ids=["s1_pre"], columns=["total_coverage"]),
+            "candidates": dict(sites=_sites([("c1", 4)]), columns=["A"]),
+        }
+        per_batch = list(iter_cache_views(three_sample_cache, "MAG_A", "pre", views))
+        assert [sorted(got) for got in per_batch] == [
+            ["candidates", "coverage"],  # s1: a coverage sample with a row at 4
+            ["candidates"],  # s3: a row at 4 only
+        ]
+        assert all(len(frame) > 0 for got in per_batch for frame in got.values())
+
+    def test_no_wanted_site_reads_nothing(self, three_sample_cache, monkeypatch):
+        """An empty list of sites cannot match any row, so the file's rows are
+        not read at all (a large cache file takes minutes to decode)."""
+
+        class NeverRead:
+            def iter_batches(self, *args, **kwargs):
+                raise AssertionError("the rows were read although no site is wanted")
+
+        real_open = cache_io._open
+
+        def open_but_refuse_to_read(cache_dir, mag_id, timepoint):
+            real_open(cache_dir, mag_id, timepoint)  # a missing file still raises
+            return NeverRead()
+
+        monkeypatch.setattr(cache_io, "_open", open_but_refuse_to_read)
+        assert (
+            list(
+                iter_cache_batches(three_sample_cache, "MAG_A", "pre", sites=_sites([]))
+            )
+            == []
+        )
+
+    def test_no_wanted_site_still_needs_the_file(self, three_sample_cache):
+        """...but a missing cache file is an error all the same: the caller
+        was promised a cache at every timepoint it names."""
+        with pytest.raises(FileNotFoundError, match="MAG_B_pre_allele_frequency"):
+            list(
+                iter_cache_batches(three_sample_cache, "MAG_B", "pre", sites=_sites([]))
+            )
