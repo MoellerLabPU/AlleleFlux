@@ -271,7 +271,12 @@ class TestCoveredBp:
 
 from alleleflux.scripts.analysis.ani.null_model import build_error_model
 from alleleflux.scripts.analysis.baseline_presence import Timepoints
-from alleleflux.scripts.analysis.gene_de_novo import classify_cage_rises, is_event
+from alleleflux.scripts.analysis.gene_de_novo import (
+    RISE_COLUMNS,
+    classify_cage_rises,
+    gather_site_evidence,
+    is_event,
+)
 
 MODEL = build_error_model(min_base_quality=30, fdr=1e-6)
 TPS = Timepoints("pre", "post")
@@ -360,6 +365,26 @@ def _turnover(verdicts):
     )
 
 
+def _classify_rows(
+    rises, rows, sheet, *, model, min_freq, min_cov, pieces=None, **kwargs
+):
+    """The worker's two steps on test rows: cache rows -> compact evidence -> verdicts.
+
+    ``rows`` is one frame of cache rows; ``pieces`` (a list of frames) replaces
+    it when a test wants the rows to arrive in several batches.  The presence
+    rule's three settings go to the gathering step, everything else to the
+    classifier.
+    """
+    evidence = gather_site_evidence(
+        [rows] if pieces is None else pieces,
+        rises,
+        model=model,
+        min_freq=min_freq,
+        min_cov=min_cov,
+    )
+    return classify_cage_rises(rises, evidence, sheet, **kwargs)
+
+
 def _classify(rises, counts, **over):
     kwargs = dict(
         mag_id="M",
@@ -375,9 +400,7 @@ def _classify(rises, counts, **over):
         turnover=None,
     )
     kwargs.update(over)
-    return classify_cage_rises(
-        pd.DataFrame(rises), _rows(counts), _sheet_rows(), **kwargs
-    )
+    return _classify_rows(pd.DataFrame(rises), _rows(counts), _sheet_rows(), **kwargs)
 
 
 class TestClassifyCageRises:
@@ -631,7 +654,7 @@ def _sheet_with_mid():
 
 def _classify_three_timepoints(rises, counts, pre_treatment):
     """``_classify`` on the three-timepoint sheet, cohort scope, blocks and gate off."""
-    return classify_cage_rises(
+    return _classify_rows(
         pd.DataFrame(rises),
         _rows(counts),
         _sheet_with_mid(),
@@ -716,7 +739,7 @@ class TestFirstSeenAfterTreatment:
         counts[("m1", "post", 3000)] = (20, 0, 0, 20)
         counts[("m9", "mid", 3000)] = (30, 0, 0, 10)  # witness for 3000 only
         counts[("m1", "post", 3100)] = (20, 0, 0, 20)
-        out = classify_cage_rises(
+        out = _classify_rows(
             pd.DataFrame([_rise("cageA", "fat", 3000), _rise("cageA", "fat", 3100)]),
             _rows(counts),
             _sheet_with_mid(),
@@ -764,7 +787,7 @@ class TestCohortWithoutDates:
         ] = ["m7_mid", "m7", "cageZ", "other", "mid"]
         mid_row.loc[:, ["A", "C", "G", "T", "total_coverage"]] = [30, 0, 0, 10, 40]
         rows = pd.concat([rows, mid_row], ignore_index=True)
-        out = classify_cage_rises(
+        out = _classify_rows(
             pd.DataFrame([_rise("cageA", "fat", 3000)]),
             rows,
             self._undated_sheet_mid_first(),
@@ -1274,6 +1297,121 @@ class TestClassifyInBulk:
             assert "first_seen_after_treatment_began" in labels
         else:  # every witness is pre-treatment: the third label cannot occur
             assert "first_seen_after_treatment_began" not in labels
+
+
+class TestGatherSiteEvidence:
+    """The cache rows are read in batches and each row is kept as a few small
+    numbers.  A large MAG has more than a hundred million (site, sample) rows
+    at its candidate sites; kept as table rows with text labels they ran the
+    cohort jobs out of memory."""
+
+    def _grid(self, seed=3):
+        """Random reads for every mouse at pre and post, positions 100..139."""
+        rng = np.random.default_rng(seed)
+        counts = {}
+        for m in MICE:
+            for tp in ("pre", "post"):
+                for p in range(100, 140):
+                    depth = int(rng.choice([2, 8, 20, 40, 60]))
+                    other = rng.integers(0, 4, size=3) * (rng.random(3) < 0.3)
+                    counts[(m, tp, p)] = (
+                        max(depth - int(other.sum()), 0),
+                        int(other[0]),
+                        int(other[1]),
+                        int(other[2]),
+                    )
+        rises = [
+            _rise(rep, group, p, allele)
+            for p in range(100, 140)
+            for (rep, group) in [("cageA", "fat"), ("cageB", "fat"), ("cageC", "ctl")]
+            for allele in ("C", "G", "T")
+        ]
+        return pd.DataFrame(rises), _rows(counts)
+
+    _KNOBS = dict(
+        mag_id="M",
+        tps=TPS,
+        scope="cohort",
+        model=MODEL,
+        min_freq=0.05,
+        min_cov=5,
+        window_bp=1000,
+        max_neighbours=0,  # the cluster rule ON: blocks are part of the comparison
+        strain_gate="none",
+        min_determined_carriers=1,
+        turnover=None,
+    )
+
+    def test_rows_arriving_in_small_shuffled_pieces_give_the_same_table(self):
+        """The same 320 rows as ONE frame, and as shuffled frames of 3 rows:
+        every column of the verdict table must be identical."""
+        rises, rows = self._grid()
+        whole = _classify_rows(rises, rows, _sheet_rows(), **self._KNOBS)
+        shuffled = rows.sample(frac=1, random_state=5).reset_index(drop=True)
+        pieces = [shuffled.iloc[i : i + 3] for i in range(0, len(shuffled), 3)]
+        assert len(pieces) > 100
+        in_pieces = _classify_rows(
+            rises, None, _sheet_rows(), pieces=pieces, **self._KNOBS
+        )
+        pd.testing.assert_frame_equal(whole, in_pieces)
+        # not a trivially uniform table
+        assert len(set(whole["origin"])) >= 3
+
+    def test_a_row_is_kept_as_small_numbers_not_text(self):
+        """Per (site, sample) row: one 4-byte sample number and one 1-byte
+        verdict per letter that rose.  No Python object per row."""
+        rises, rows = self._grid()
+        evidence = gather_site_evidence(
+            [rows], rises, model=MODEL, min_freq=0.05, min_cov=5
+        )
+        assert evidence.n_rows == len(rows)  # every row sits at a candidate site
+        assert evidence.sample.dtype == np.int32
+        assert sorted(evidence.status) == ["C", "G", "T"]  # the letters that rose
+        assert all(codes.dtype == np.uint8 for codes in evidence.status.values())
+        per_row = evidence.sample.nbytes + sum(
+            codes.nbytes for codes in evidence.status.values()
+        )
+        assert per_row / evidence.n_rows == 4 + 3  # bytes
+        # the labels are stored once per sample (4 mice x 2 timepoints), not per row
+        assert len(evidence.sample_ids) == 8
+        assert len(evidence.subject) == len(evidence.group) == 8
+
+    def test_rows_away_from_the_candidate_sites_are_not_kept(self):
+        counts = _background([2000, 2500])  # 8 samples at each of two positions
+        rises = pd.DataFrame([_rise("cageA", "fat", 2000)])
+        evidence = gather_site_evidence(
+            [_rows(counts)], rises, model=MODEL, min_freq=0.05, min_cov=5
+        )
+        assert evidence.n_rows == 8  # position 2500 is not a candidate site
+
+    def test_a_sample_whose_labels_change_between_rows_raises(self):
+        """One sample id named with two different groups: the cache contradicts
+        itself, and a silent pick would move the sample between cages."""
+        counts = _background([2000, 2100])
+        rows = _rows(counts)
+        clash = (rows["sample_id"] == "m1_pre") & (rows["position"] == 2100)
+        rows.loc[clash, "group"] = "ctl"
+        rises = pd.DataFrame([_rise("cageA", "fat", 2000), _rise("cageA", "fat", 2100)])
+        with pytest.raises(ValueError, match="m1_pre"):
+            gather_site_evidence([rows], rises, model=MODEL, min_freq=0.05, min_cov=5)
+
+    def test_a_candidate_with_no_cache_row_raises(self):
+        """The candidates were derived from this very cache, so a candidate
+        site without a single row is a broken input, not a quiet zero."""
+        counts = _background([2000])
+        rises = pd.DataFrame([_rise("cageA", "fat", 2000), _rise("cageA", "fat", 7777)])
+        with pytest.raises(ValueError, match="7777"):
+            _classify_rows(rises, _rows(counts), _sheet_rows(), **self._KNOBS)
+
+    def test_no_rises_needs_no_rows(self):
+        evidence = gather_site_evidence(
+            [],
+            pd.DataFrame(columns=RISE_COLUMNS),
+            model=MODEL,
+            min_freq=0.05,
+            min_cov=5,
+        )
+        assert evidence.n_rows == 0
 
 
 # --- the CLI on a tiny run directory ---------------------------------------

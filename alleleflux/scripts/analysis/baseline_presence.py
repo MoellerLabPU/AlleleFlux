@@ -137,6 +137,7 @@ from alleleflux.scripts.utilities.sample_metadata import (
     cohort_witness_rows,
     validate_collection_dates,
 )
+from alleleflux.scripts.utilities.worker_pool import run_in_worker_pool
 
 logger = logging.getLogger(__name__)
 
@@ -1350,7 +1351,7 @@ def _assess_one_mag(job: tuple) -> pd.DataFrame:
     timepoint, zero rows when the genome has no QC-passing sample there, so a
     missing file means witnesses would be lost without a trace; a zero-row
     file simply contributes no sample.
-    Module-level so it pickles into ``multiprocessing.Pool``.
+    Module-level so it pickles into the worker pool (``run_in_worker_pool``).
     """
     mag_id, cache_dir, timepoints, sample_ids, candidates, model, min_freq, min_cov = (
         job
@@ -1676,10 +1677,12 @@ def chase_the_ancestors(args: argparse.Namespace) -> int:
         )
         logger.info(f"no sites: wrote header-only outputs to {stem}*")
         return 0
-    with multiprocessing.Pool(processes=args.cpus) as pool:
-        verdicts = pd.concat(
-            pool.imap_unordered(_assess_one_mag, jobs), ignore_index=True
-        )
+    # One worker per MAG.  The pool raises as soon as a worker process dies
+    # without an answer (the kernel kills one when the job runs past its
+    # memory limit); multiprocessing.Pool would wait for that answer forever.
+    verdicts = pd.concat(
+        run_in_worker_pool(_assess_one_mag, jobs, args.cpus), ignore_index=True
+    )
     n_assessed = verdicts["sample_id"].nunique()
     if n_assessed < len(sample_ids):
         logger.info(

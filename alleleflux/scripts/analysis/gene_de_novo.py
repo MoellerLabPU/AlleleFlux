@@ -59,6 +59,7 @@ import glob
 import logging
 import multiprocessing
 import os
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
@@ -68,8 +69,10 @@ from alleleflux.scripts.analysis.allele_frequency._allele_freq_common import (
 )
 from alleleflux.scripts.analysis.ani.null_model import build_error_model
 from alleleflux.scripts.analysis.baseline_presence import (
+    EVIDENCE_ABSENT,
     EVIDENCE_BELOW_DETECTION,
     EVIDENCE_NOT_COVERED,
+    EVIDENCE_PRESENT,
     Timepoints,
     assess_rows,
     baseline_cutoff,
@@ -93,7 +96,7 @@ from alleleflux.scripts.statistics.poisson_rate_tests import (
     result_columns,
     test_every_gene,
 )
-from alleleflux.scripts.utilities.cache_io import iter_cache_batches, load_cache_sites
+from alleleflux.scripts.utilities.cache_io import iter_cache_batches
 from alleleflux.scripts.utilities.genes import load_genes  # noqa: F401 (re-export)
 from alleleflux.scripts.utilities.logging_config import setup_logging
 from alleleflux.scripts.utilities.sample_metadata import (
@@ -104,6 +107,7 @@ from alleleflux.scripts.utilities.sample_metadata import (
     validate_collection_dates,
 )
 from alleleflux.scripts.utilities.utilities import build_contig_length_index
+from alleleflux.scripts.utilities.worker_pool import run_in_worker_pool
 
 logger = logging.getLogger(__name__)
 
@@ -413,13 +417,14 @@ def _cage_key(group: str, replicate: str) -> str:
 
 
 def _cohort_cutoff(
-    dates: np.ndarray, cage_later: np.ndarray, status: np.ndarray, present: np.ndarray
+    dates: np.ndarray, cage_later: np.ndarray, covered: np.ndarray, present: np.ndarray
 ):
     """``baseline_presence.baseline_cutoff`` on arrays: the date one cage's baseline is cut at.
 
     ``dates`` are the site's rows' collection dates (NaT when blank),
-    ``cage_later`` flags the cage's later-timepoint rows, ``status`` /
-    ``present`` are the letter's verdicts.  The first carrier's date when the
+    ``cage_later`` flags the cage's later-timepoint rows, ``covered`` /
+    ``present`` flag the rows where the letter has a verdict other than
+    "not covered" / the verdict "present".  The first carrier's date when the
     cage has a covered carrier (None if any carrier is undated); otherwise the
     cage's earliest later sampling day (None if any of those rows is undated
     or there is none).  Returned as ``datetime64`` for a direct ``<``.
@@ -427,8 +432,7 @@ def _cohort_cutoff(
     Example: carriers dated 2024-04-15 and 2024-05-01 -> 2024-04-15; the
     second one blank -> None.
     """
-    t1_cov = cage_later & (status != EVIDENCE_NOT_COVERED)
-    carriers = dates[t1_cov & present]
+    carriers = dates[cage_later & covered & present]
     if len(carriers):
         return None if np.isnat(carriers).any() else carriers.min()
     later = dates[cage_later]
@@ -437,17 +441,213 @@ def _cohort_cutoff(
     return later.min()
 
 
+# The presence verdict of one (site, sample) row for one letter, as ONE BYTE.
+# The words are baseline_presence's (``assess_rows``); the numbers exist only
+# so that a row costs one byte per letter instead of a Python string.
+_STATUS_CODE = {
+    EVIDENCE_NOT_COVERED: 0,
+    EVIDENCE_ABSENT: 1,
+    EVIDENCE_BELOW_DETECTION: 2,
+    EVIDENCE_PRESENT: 3,
+}
+_NOT_COVERED = _STATUS_CODE[EVIDENCE_NOT_COVERED]
+_BELOW_DETECTION = _STATUS_CODE[EVIDENCE_BELOW_DETECTION]
+_PRESENT = _STATUS_CODE[EVIDENCE_PRESENT]
+# The labels that belong to a SAMPLE, not to a row: every row of one sample
+# repeats them, so they are stored once per sample (``SiteEvidence``).
+_SAMPLE_LABELS = ["sample_id", "subjectID", "replicate", "group", "timepoint"]
+
+
+@dataclass
+class SiteEvidence:
+    """What the verdicts read from the cache for one MAG, kept as small numbers.
+
+    One row = one (candidate site, sample) pair that has a cache row.  A large
+    MAG has more than a hundred million such rows (tens of thousands of sites
+    x thousands of samples under the cohort scope).  Kept as a table with
+    text labels each row costs a few hundred bytes; here it costs 4 bytes plus
+    one byte per letter that rose.
+
+    Per row (all arrays the same length, rows SORTED BY SITE):
+
+    * ``sample``: int32, the row's sample as a number into the per-sample arrays;
+    * ``status[letter]``: uint8, the presence verdict of that letter in that
+      row (``_STATUS_CODE``: 0 not covered, 1 absent, 2 below detection, 3 present).
+
+    Per site: ``sites`` is the list of candidate sites (contig, position);
+    the rows of site number ``i`` are ``site_start[i] : site_start[i + 1]``.
+
+    Per sample (indexed by the numbers in ``sample``): ``sample_ids``,
+    ``subject``, ``replicate``, ``group``, ``timepoint``, all text.
+
+    Example: sites [(c1, 2000), (c1, 2100)], samples [m1_pre, m1_post], T rose.
+    m1_pre has 40 A at both sites, m1_post has 20 A / 20 T at 2000 and no row
+    at 2100 -> ``site_start`` [0, 2, 3], ``sample`` [0, 1, 0],
+    ``status["T"]`` [1, 3, 1] (absent, present, absent).
+    """
+
+    sites: pd.MultiIndex
+    site_start: np.ndarray
+    sample: np.ndarray
+    status: dict[str, np.ndarray]
+    sample_ids: np.ndarray
+    subject: np.ndarray
+    replicate: np.ndarray
+    group: np.ndarray
+    timepoint: np.ndarray
+
+    @property
+    def n_rows(self) -> int:
+        """Number of (site, sample) rows held."""
+        return int(len(self.sample))
+
+
+def gather_site_evidence(
+    batches, rises: pd.DataFrame, *, model: np.ndarray, min_freq: float, min_cov: int
+) -> SiteEvidence:
+    """Read cache rows batch by batch and keep only what the verdicts need.
+
+    Parameters
+    ----------
+    batches : iterable of frames of cache rows (``iter_cache_batches``), with
+        ``contig, position, sample_id, subjectID, replicate, group, timepoint,
+        A, C, G, T``.  Each frame is used and dropped before the next is
+        read, so the whole cache never sits in memory.  Rows at a site that
+        is not a candidate are ignored.
+    rises : the MAG's candidate rises (``cage_rises``): their (contig,
+        position) pairs are the candidate sites, their ``allele`` values the
+        letters a verdict is needed for.
+    model, min_freq, min_cov : the presence rule (``baseline_presence.assess_rows``),
+        applied here, per batch.  The rule judges each row on its own reads,
+        so judging batch by batch gives the same verdicts as judging all rows
+        at once (pinned by ``TestGatherSiteEvidence``).
+
+    Returns a ``SiteEvidence``.  Raises ValueError when one sample id comes
+    with two different sets of labels (the cache contradicts itself), or when
+    the presence rule returns a verdict word this module does not know.
+
+    Example: see ``SiteEvidence``.
+    """
+    if rises.empty:
+        # No candidate, no question to ask: no site, no letter, and the
+        # batches are never read (the loop below sees none).
+        letters = []
+        sites = pd.MultiIndex.from_arrays([[], []], names=["contig", "position"])
+        batches = ()
+    else:
+        letters = sorted(set(rises["allele"].astype(str)))
+        site_frame = pd.DataFrame(
+            {
+                "contig": rises["contig"].astype(str),
+                "position": rises["position"].astype("int64"),
+            }
+        ).drop_duplicates()
+        sites = pd.MultiIndex.from_frame(site_frame)
+
+    number_of: dict[str, int] = {}  # sample id -> its number
+    labels_of: list[tuple] = []  # number -> the sample's _SAMPLE_LABELS values
+    site_parts, sample_parts = [], []
+    status_parts: dict[str, list] = {letter: [] for letter in letters}
+
+    for batch in batches:
+        if batch.empty:
+            continue
+        # Which candidate site each row sits at (-1 = not a candidate site).
+        site_number = sites.get_indexer(
+            pd.MultiIndex.from_arrays(
+                [batch["contig"].astype(str), batch["position"].astype("int64")]
+            )
+        )
+        keep = site_number >= 0
+        if not keep.any():
+            continue
+        if not keep.all():
+            batch, site_number = batch.loc[keep], site_number[keep]
+
+        # The sample of each row as a number; its labels are stored once.  The
+        # same sample id with other labels would silently move a sample to
+        # another cage, group or timepoint, so it stops the run.
+        labels = batch[_SAMPLE_LABELS].astype(str)
+        for row in labels.drop_duplicates().itertuples(index=False, name=None):
+            known = number_of.get(row[0])
+            if known is None:
+                number_of[row[0]] = len(labels_of)
+                labels_of.append(row)
+            elif labels_of[known] != row:
+                raise ValueError(
+                    f"sample {row[0]!r} has two different sets of labels in the "
+                    f"cache: {dict(zip(_SAMPLE_LABELS, labels_of[known]))} and "
+                    f"{dict(zip(_SAMPLE_LABELS, row))}"
+                )
+        sample_parts.append(labels["sample_id"].map(number_of).to_numpy(dtype=np.int32))
+        site_parts.append(site_number.astype(np.int32))
+
+        # One verdict per row and letter, from the ONE presence rule the
+        # site-level analysis uses, stored as its one-byte code.
+        for letter in letters:
+            verdict = assess_rows(batch, letter, model, min_freq, min_cov)
+            codes = verdict["allele_status"].map(_STATUS_CODE)
+            if codes.isna().any():
+                unknown = sorted(set(verdict["allele_status"][codes.isna()]))
+                raise ValueError(
+                    f"the presence rule returned verdict word(s) {unknown} that "
+                    f"the gene-level analysis has no code for ({sorted(_STATUS_CODE)})"
+                )
+            codes = codes.to_numpy(dtype=np.uint8)
+            # "present" is read from the code below; the rule's own flag must agree.
+            if not np.array_equal(
+                codes == _PRESENT, verdict["allele_present"].to_numpy(dtype=bool)
+            ):
+                raise ValueError(
+                    "the presence rule's allele_present flag disagrees with its "
+                    "allele_status word"
+                )
+            status_parts[letter].append(codes)
+
+    # Sort the rows by site once, so a site's rows are one contiguous slice
+    # (site_start) and the per-row site number need not be kept.  The parts
+    # are released as they are joined: at this point they are the bulk of the
+    # memory.
+    if site_parts:
+        site = np.concatenate(site_parts)
+        site_parts.clear()
+        order = np.argsort(site, kind="stable")
+        site_start = np.searchsorted(site[order], np.arange(len(sites) + 1))
+        del site
+        sample = np.concatenate(sample_parts)[order]
+        sample_parts.clear()
+        status = {}
+        for letter in letters:
+            status[letter] = np.concatenate(status_parts.pop(letter))[order]
+    else:
+        site_start = np.zeros(len(sites) + 1, dtype=np.int64)
+        sample = np.empty(0, dtype=np.int32)
+        status = {letter: np.empty(0, dtype=np.uint8) for letter in letters}
+
+    def per_sample(k: int) -> np.ndarray:
+        return np.array([row[k] for row in labels_of], dtype=object)
+
+    return SiteEvidence(
+        sites=sites,
+        site_start=site_start,
+        sample=sample,
+        status=status,
+        sample_ids=per_sample(0),
+        subject=per_sample(1),
+        replicate=per_sample(2),
+        group=per_sample(3),
+        timepoint=per_sample(4),
+    )
+
+
 def classify_cage_rises(
     rises: pd.DataFrame,
-    cache_rows: pd.DataFrame,
+    evidence: SiteEvidence,
     sheet: pd.DataFrame,
     *,
     mag_id: str,
     tps: Timepoints,
     scope: str,
-    model: np.ndarray,
-    min_freq: float,
-    min_cov: int,
     window_bp: int,
     max_neighbours: int,
     strain_gate: str,
@@ -458,14 +658,16 @@ def classify_cage_rises(
     """Phase 2's three questions, asked of every candidate rise with the CAGE as the unit.
 
     For each row of ``rises`` (one MAG; Task 1's ``cage_rises``) the cache rows
-    of that site for EVERY loaded sample (``cache_rows``: ``contig, position,
-    sample_id, subjectID, replicate, group, timepoint, A, C, G, T``; under the
-    cohort scope every timepoint of the run, otherwise the comparison's two)
-    are judged in this fixed order, reusing the Phase 2 functions as they are:
+    of that site for EVERY loaded sample (under the cohort scope every
+    timepoint of the run, otherwise the comparison's two) are judged in this
+    fixed order.  The rows arrive as ``evidence`` (``gather_site_evidence``
+    run on these same ``rises``): compact, with the presence verdicts already
+    in it.
 
-    1. **presence verdicts** (``baseline_presence.assess_rows``): per sample,
-       ``present`` / ``below_detection`` / ``absent`` / ``not_covered`` for
-       the rising letter, with the bar (``model``), ``min_freq`` and ``min_cov``;
+    1. **presence verdicts** (``baseline_presence.assess_rows``, applied by
+       ``gather_site_evidence``): per sample, ``present`` /
+       ``below_detection`` / ``absent`` / ``not_covered`` for the rising
+       letter, with the bar (the null model), ``min_freq`` and ``min_cov``;
     2. **carriers**: the cage's later-timepoint mice with the letter
        ``present``.  None -> ``not_present_later`` (a cage-average tick with no
        mouse clearing the bar is noise);
@@ -522,52 +724,32 @@ def classify_cage_rises(
     if rises.empty:
         return pd.DataFrame(columns=out_columns)
 
-    # --- the rows every verdict is read from, as flat arrays.  The presence
-    # rule (assess_rows, already vectorised over rows) runs ONCE per letter over
-    # every loaded row instead of once per candidate: 70 k candidates through
-    # per-site frames took 167 s, the same verdicts in bulk take about a second.
-    # Labels become text (the cache stores categoricals), dates come from the
-    # sheet by sample id (the cohort baseline is cut by date), and each site's
-    # row positions are indexed once so a candidate is a few array lookups.
-    rows = cache_rows.reset_index(drop=True)
-    contig = rows["contig"].astype(str).to_numpy()
-    position = rows["position"].astype("int64").to_numpy()
-    subject = rows["subjectID"].astype(str).to_numpy()
-    replicate = rows["replicate"].astype(str).to_numpy()
-    group = rows["group"].astype(str).to_numpy()
-    time = rows["timepoint"].astype(str).to_numpy()
+    # --- what every verdict is read from.  The presence rule already ran once
+    # per letter over every row (gather_site_evidence), so a candidate is a
+    # slice of small arrays plus a few lookups.  Everything that belongs to a
+    # SAMPLE (mouse, cage, group, timepoint, collection date) is looked up by
+    # the row's sample number; dates come from the sheet by sample id (the
+    # cohort baseline is cut by date).
     meta = sheet.set_index(sheet["sample_id"].astype(str))
     dated = (
         pd.to_datetime(meta["collection_date"], format="%Y-%m-%d", errors="coerce")
         if "collection_date" in meta.columns
         else pd.Series(pd.NaT, index=meta.index)
     )
-    dates = dated.reindex(rows["sample_id"].astype(str)).to_numpy(
-        dtype="datetime64[ns]"
-    )
-    is_later = time == str(tps.later)
-    is_earlier = time == str(tps.earlier)
-    # Which rows were sampled before treatment began (labels compared as
+    sample_date = dated.reindex(evidence.sample_ids).to_numpy(dtype="datetime64[ns]")
+    sample_is_later = evidence.timepoint == str(tps.later)
+    sample_is_earlier = evidence.timepoint == str(tps.earlier)
+    # Which samples were taken before treatment began (labels compared as
     # text, like every other label here).  Only read when the split is on.
-    is_pre_treatment = (
-        np.isin(time, [str(t) for t in pre_treatment])
+    sample_is_pre_treatment = (
+        np.isin(evidence.timepoint, [str(t) for t in pre_treatment])
         if pre_treatment is not None
         else None
     )
-    # One verdict column per letter that rose anywhere: (status words, present flags).
-    verdict = {}
-    for letter in sorted(set(rises["allele"].astype(str))):
-        v = assess_rows(rows, letter, model, min_freq, min_cov)
-        verdict[letter] = (
-            v["allele_status"].to_numpy(),
-            v["allele_present"].to_numpy(dtype=bool),
-        )
-    by_site = {
-        key: np.asarray(idx)
-        for key, idx in pd.DataFrame({"contig": contig, "position": position})
-        .groupby(["contig", "position"])
-        .indices.items()
-    }
+    site_number = {key: i for i, key in enumerate(evidence.sites)}
+    # Per cage: which samples are that cage's later-timepoint samples.  Asked
+    # once per cage instead of once per candidate.
+    cage_later_samples: dict[tuple[str, str], np.ndarray] = {}
 
     # --- stages 1-3, one candidate at a time over the arrays.  The baseline
     # selection mirrors baseline_presence.baseline_rows / baseline_cutoff word
@@ -587,18 +769,33 @@ def classify_cage_rises(
             "n_baseline_samples_covered": 0,
             "n_baseline_samples_present": 0,
         }
-        idx = by_site.get(key)
-        if idx is None:
+        number = site_number.get(key)
+        if number is None or letter not in evidence.status:
+            # The evidence must be gathered from the very rises classified here.
+            raise ValueError(
+                f"{mag_id} {key[0]}:{key[1]} {letter}: the evidence was gathered "
+                f"for other candidate rises (site or letter missing)"
+            )
+        lo, hi = evidence.site_start[number], evidence.site_start[number + 1]
+        if lo == hi:
             # A candidate with no cache row anywhere is a contract violation:
             # the candidate list was derived from this very cache.
             raise ValueError(
                 f"{mag_id} {key[0]}:{key[1]}: candidate rise but no cache row at the site"
             )
-        status, present = verdict[letter]
-        s_idx, p_idx = status[idx], present[idx]
+        # The site's rows: their samples and the letter's verdict in each.
+        samples = evidence.sample[lo:hi]
+        code = evidence.status[letter][lo:hi]
+        present = code == _PRESENT
+        has_verdict = code != _NOT_COVERED  # covered deeply enough to be judged
         # stage 2: the cage's later-timepoint mice that carry the letter.
-        cage_later = is_later[idx] & (group[idx] == g) & (replicate[idx] == r)
-        carriers = np.unique(subject[idx][cage_later & p_idx])
+        cage = cage_later_samples.get((g, r))
+        if cage is None:
+            cage = sample_is_later & (evidence.group == g) & (evidence.replicate == r)
+            cage_later_samples[(g, r)] = cage
+        cage_later = cage[samples]
+        subject = evidence.subject[samples]
+        carriers = np.unique(subject[cage_later & present])
         rec["carriers"] = ",".join(carriers.tolist())
         rec["n_carriers"] = int(len(carriers))
         if not len(carriers):
@@ -607,36 +804,36 @@ def classify_cage_rises(
             continue
         # stage 3: which of the site's rows are the baseline (baseline_rows):
         if scope == "individual":
-            base = is_earlier[idx] & np.isin(subject[idx], carriers)
+            base = sample_is_earlier[samples] & np.isin(subject, carriers)
         elif scope == "own_group":
-            base = is_earlier[idx] & (group[idx] == g)
+            base = sample_is_earlier[samples] & (evidence.group[samples] == g)
         elif scope == "comparison":
-            base = is_earlier[idx]
+            base = sample_is_earlier[samples]
         else:  # cohort: every row dated before the cutoff (baseline_cutoff);
             # an undated sheet narrows to the earlier timepoint, as baseline_rows does.
-            d_idx = dates[idx]
-            cutoff = _cohort_cutoff(d_idx, cage_later, s_idx, p_idx)
-            if cutoff is not None and not np.isnat(d_idx).any():
-                base = d_idx < cutoff
+            dates = sample_date[samples]
+            cutoff = _cohort_cutoff(dates, cage_later, has_verdict, present)
+            if cutoff is not None and not np.isnat(dates).any():
+                base = dates < cutoff
             else:
-                base = is_earlier[idx]
-        covered = base & (s_idx != EVIDENCE_NOT_COVERED)
+                base = sample_is_earlier[samples]
+        covered = base & has_verdict
         rec["n_baseline_samples_covered"] = int(covered.sum())
-        rec["n_baseline_samples_present"] = int((covered & p_idx).sum())
+        rec["n_baseline_samples_present"] = int((covered & present).sum())
         if not covered.any():
             rec["origin"] = ORIGIN_BASELINE_NOT_COVERED
-        elif (covered & p_idx).any():
+        elif (covered & present).any():
             # Some covered baseline sample carries the letter.  Without the
             # split that is standing variation; with it, standing variation
             # needs one of the carrying samples to be a pre-treatment one.
             rec["origin"] = (
                 ORIGIN_STANDING
-                if is_pre_treatment is None
+                if sample_is_pre_treatment is None
                 else carried_allele_origin(
-                    bool((covered & p_idx & is_pre_treatment[idx]).any())
+                    bool((covered & present & sample_is_pre_treatment[samples]).any())
                 )
             )
-        elif (covered & (s_idx == EVIDENCE_BELOW_DETECTION)).any():
+        elif (covered & (code == _BELOW_DETECTION)).any():
             rec["origin"] = ORIGIN_DE_NOVO_BELOW_DETECTION
         else:
             rec["origin"] = ORIGIN_DE_NOVO
@@ -970,8 +1167,9 @@ def _count_one_mag(job: dict) -> tuple[str, pd.DataFrame, pd.DataFrame, dict]:
     comparison and every knob (see ``hunt_the_hot_genes``).  Steps: candidate
     rises -> readable bases per cage (a streamed pass over the paired samples'
     cache rows, every position) -> the candidates' cache rows for every loaded
-    sample -> verdicts -> gene x cage and cage tables -> written.  Returns the
-    two tables for the tests plus the origin tally for the log.
+    sample, streamed and kept as a few bytes per row (``gather_site_evidence``)
+    -> verdicts -> gene x cage and cage tables -> written.  Returns the two
+    tables for the tests plus the origin tally for the log.
     """
     mag_id = job["mag_id"]
     tps: Timepoints = job["tps"]
@@ -996,23 +1194,31 @@ def _count_one_mag(job: dict) -> tuple[str, pd.DataFrame, pd.DataFrame, dict]:
     if rises.empty:
         events = pd.DataFrame(columns=EVENT_COLUMNS)
     else:
+        # The candidates' cache rows for every loaded sample, one batch at a
+        # time (a generator: nothing is read until gather_site_evidence asks).
+        # Each batch is boiled down to a few bytes per row and dropped, so a
+        # MAG with a hundred million (site, sample) rows stays in a few GB.
         sites = rises[["contig", "position"]].drop_duplicates()
-        rows = load_cache_sites(
-            job["cache_dir"],
-            mag_id,
-            job["timepoints"],
-            sites=sites,
-            sample_ids=job["loaded_sample_ids"],
-            columns=[
-                "A",
-                "C",
-                "G",
-                "T",
-                "total_coverage",
-                "subjectID",
-                "replicate",
-                "group",
-            ],
+        batches = (
+            batch
+            for tp in job["timepoints"]
+            for batch in iter_cache_batches(
+                job["cache_dir"],
+                mag_id,
+                tp,
+                sites=sites,
+                sample_ids=job["loaded_sample_ids"],
+                # the four read counts (the presence rule sums them itself)
+                # and the three labels the cache carries per sample
+                columns=["A", "C", "G", "T", "subjectID", "replicate", "group"],
+            )
+        )
+        evidence = gather_site_evidence(
+            batches,
+            rises,
+            model=job["model"],
+            min_freq=job["min_freq"],
+            min_cov=job["min_cov"],
         )
         turnover = (
             _read_turnover(job["turnover_dir"], mag_id)
@@ -1021,14 +1227,11 @@ def _count_one_mag(job: dict) -> tuple[str, pd.DataFrame, pd.DataFrame, dict]:
         )
         events = classify_cage_rises(
             rises,
-            rows,
+            evidence,
             job["sheet"],
             mag_id=mag_id,
             tps=tps,
             scope=job["baseline_scope"],
-            model=job["model"],
-            min_freq=job["min_freq"],
-            min_cov=job["min_cov"],
             window_bp=job["cluster_window_bp"],
             max_neighbours=job["max_de_novo_neighbours"],
             strain_gate=job["strain_gate"],
@@ -1231,19 +1434,21 @@ def hunt_the_hot_genes(args: argparse.Namespace) -> int:
             }
         )
 
-    # ---- 3. one worker per MAG
+    # ---- 3. one worker per MAG.  The pool raises as soon as a worker process
+    # dies without an answer (the kernel kills one when the job runs past its
+    # memory limit); multiprocessing.Pool would wait for that answer forever
+    # and the job would sit idle until its time limit.
     gene_frames, cage_frames = [], []
-    with multiprocessing.Pool(processes=args.cpus) as pool:
-        for mag_id, gene_cage, totals, tally in pool.imap_unordered(
-            _count_one_mag, jobs
-        ):
-            gene_frames.append(gene_cage)
-            cage_frames.append(totals)
-            counted = int(totals["n_de_novo_total"].sum())
-            logger.info(
-                f"{mag_id}: {sum(tally.values()):,} candidate rises -> {tally}; "
-                f"{counted} events counted over {len(totals)} cages"
-            )
+    for mag_id, gene_cage, totals, tally in run_in_worker_pool(
+        _count_one_mag, jobs, args.cpus
+    ):
+        gene_frames.append(gene_cage)
+        cage_frames.append(totals)
+        counted = int(totals["n_de_novo_total"].sum())
+        logger.info(
+            f"{mag_id}: {sum(tally.values()):,} candidate rises -> {tally}; "
+            f"{counted} events counted over {len(totals)} cages"
+        )
 
     # ---- 4. the tests, over every MAG of the comparison
     gene_cage = pd.concat(gene_frames, ignore_index=True)
