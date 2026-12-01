@@ -454,6 +454,20 @@ def test_hot_gene_accumulates_in_treatment_and_no_other_gene_does(pipeline_run):
         assert m.iloc[0]["group"] == treat
         assert m.iloc[0]["origin"] == "de_novo", m.iloc[0]["origin"]
         assert m.iloc[0]["gene_id"] == hot["gene_id"]
+    # The strict count: of a group's counted events, the ones worded exactly
+    # "de_novo".  For the hot gene it must equal what the events file shows
+    # (every planted event is a clean de novo, so it equals the count here).
+    in_hot_gene = events[
+        (events["gene_id"] == hot["gene_id"]) & (events["origin"] == "de_novo")
+    ]
+    assert int(row[f"n_de_novo_strict_{treat}"]) == int(
+        (in_hot_gene["group"] == treat).sum()
+    )
+    assert int(row[f"n_de_novo_strict_{treat}"]) == n_planted
+    assert int(row[f"n_de_novo_strict_{ctrl}"]) == 0
+    # A part of the count can never exceed it, in any gene of any genome.
+    for group in (treat, ctrl):
+        assert (tests[f"n_de_novo_strict_{group}"] <= tests[f"n_de_novo_{group}"]).all()
     # The block's three positions are block_event in EVERY treatment cage.
     replicate_of = _replicate_of(pipeline_run)
     treatment_cages = sorted(replicate_of[s] for s in card["carrier_samples"])

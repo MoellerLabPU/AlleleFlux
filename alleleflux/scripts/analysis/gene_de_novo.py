@@ -63,6 +63,9 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
 
 from alleleflux.scripts.analysis.allele_frequency._allele_freq_common import (
     NUCLEOTIDES,
@@ -160,6 +163,21 @@ RISE_COLUMNS = [
 # The events file: every candidate rise with its verdict (``classify_cage_rises``).
 EVENT_COLUMNS = RISE_COLUMNS + VERDICT_COLUMNS
 
+# Rows of a mean-change file that ``read_cage_rises`` decodes at a time.  A
+# piece of this size is some tens of MB; a heavy MAG's whole file is tens of
+# millions of rows.
+MEAN_CHANGE_BATCH_ROWS = 262_144
+
+
+def _require_change_columns(columns) -> None:
+    """Raise ValueError unless ``columns`` hold the four per-base change columns."""
+    missing = [c for c in DIFF_MEAN_COLUMNS if c not in columns]
+    if missing:
+        raise ValueError(
+            f"mean-change table lacks the per-base change column(s) {missing}; "
+            f"expected {sorted(DIFF_MEAN_COLUMNS)}"
+        )
+
 
 def cage_rises(mean_changes: pd.DataFrame, groups: tuple[str, str]) -> pd.DataFrame:
     """The letters whose cage-average share went up, one row per (cage, position, letter).
@@ -181,12 +199,7 @@ def cage_rises(mean_changes: pd.DataFrame, groups: tuple[str, str]) -> pd.DataFr
     Example: cage A at position 10 with A -0.3 / T +0.3 and cage B at 30 with
     A +0.1 / T -0.1 -> two rows: (cageA, 10, T, 0.3) and (cageB, 30, A, 0.1).
     """
-    missing = [c for c in DIFF_MEAN_COLUMNS if c not in mean_changes.columns]
-    if missing:
-        raise ValueError(
-            f"mean-change table lacks the per-base change column(s) {missing}; "
-            f"expected {sorted(DIFF_MEAN_COLUMNS)}"
-        )
+    _require_change_columns(mean_changes.columns)
     wanted = {str(g) for g in groups}
     df = mean_changes.copy()
     # Text, not categories: a category code is meaningless across tables.
@@ -218,6 +231,50 @@ def cage_rises(mean_changes: pd.DataFrame, groups: tuple[str, str]) -> pd.DataFr
     # Deterministic order: by cage, contig, position, then letter.
     out = out.sort_values(["replicate", "contig", "position", "allele"], kind="stable")
     return out[RISE_COLUMNS].reset_index(drop=True)
+
+
+def read_cage_rises(
+    path, groups: tuple[str, str], *, batch_rows: int = MEAN_CHANGE_BATCH_ROWS
+) -> pd.DataFrame:
+    """``cage_rises`` straight from a mean-change FILE, never holding the table.
+
+    ``path`` is one MAG's ``{mag}_allele_frequency_changes_mean.parquet``.  The
+    table has a row for every (position, cage) with data and only a few
+    percent of them carry a rise: a heavy MAG's file is tens of millions of
+    rows (61.8 million in one cohort run), and read in one go, with its labels
+    turned into text, it cost 30 GB and more before the first cache row was
+    looked at.  So the file is decoded ``batch_rows`` rows at a time, and of
+    each piece only the rows where some letter's change is ``> 0`` are kept.
+    ``cage_rises`` then runs on the kept rows; it drops the other groups'
+    rows and every letter that did not rise itself, so the result is the one
+    it gives for the whole table: same rows, same order, same types (pinned
+    by ``TestReadCageRises``).
+
+    Raises ValueError when a per-base change column is missing, like
+    ``cage_rises``.
+
+    Example: a file with (cageA, 10: T +0.3, A -0.3), (cageA, 20: nothing
+    moved), (cageB, 30: A +0.1, T -0.1) -> the row at 20 is dropped while
+    reading, and the result is the two rises (cageA, 10, T) and (cageB, 30, A).
+    """
+    source = pq.ParquetFile(path)
+    schema = source.schema_arrow
+    _require_change_columns(schema.names)
+    kept = []
+    for piece in source.iter_batches(batch_size=batch_rows):
+        # "Some letter rose" in this row.  A missing change (null or NaN) is
+        # not a rise, exactly as ``change > 0`` reads it in cage_rises.
+        rose = None
+        for col in DIFF_MEAN_COLUMNS:
+            up = pc.greater(piece.column(col), 0)
+            rose = up if rose is None else pc.or_kleene(rose, up)
+        piece = piece.filter(pc.fill_null(rose, False))
+        if piece.num_rows:
+            kept.append(piece)
+    # The file's own schema, so a file without any rise still gives a table
+    # with every column (and the labels come back as the categories pandas
+    # would have read).
+    return cage_rises(pa.Table.from_batches(kept, schema=schema).to_pandas(), groups)
 
 
 def paired_samples(sheet: pd.DataFrame, earlier: str, later: str) -> pd.DataFrame:
@@ -658,15 +715,8 @@ class SiteEvidenceGatherer:
         ``position``.  Example: see the class docstring.
         """
         n_sites = len(self.sites)
-        needed = np.zeros(n_sites, dtype=bool)
         if not n_sites:
             return self.sites.to_frame(index=False)
-        if self._site_parts:
-            site = np.concatenate(self._site_parts).astype(np.int64)
-            sample = np.concatenate(self._sample_parts)
-        else:
-            site = np.empty(0, dtype=np.int64)
-            sample = np.empty(0, dtype=np.int32)
 
         # Per sample: is it a later-timepoint sample, and of which cage.  The
         # labels are _SAMPLE_LABELS: (id, subject, replicate, group, timepoint).
@@ -677,29 +727,52 @@ class SiteEvidenceGatherer:
                 cage_of_sample[k] = cage_number.setdefault(
                     (group, replicate), len(cage_number)
                 )
-        row_cage = cage_of_sample[sample]  # -1 = not a later-timepoint row
-        row_is_later = row_cage >= 0
+        n_cages = max(len(cage_number), 1)
+
+        # The stored rows are walked ONE PIECE AT A TIME (a piece = the rows
+        # one ``add`` kept, at most one batch of one sample).  A heavy MAG
+        # holds hundreds of millions of later-timepoint rows here; joining
+        # the pieces into 64-bit arrays first cost three times the stored
+        # rows again (a worker went from 30 GB to 62 GB in a cohort run).
+        # What is kept across pieces is small: one flag per site, and per
+        # letter the (site, cage) pairs that carry it, as one number each
+        # (site * n_cages + cage).
+        has_later_row = np.zeros(n_sites, dtype=bool)
+        carried_pairs: dict[str, list[np.ndarray]] = {
+            letter: [] for letter in self.letters
+        }
+        for k, (site, sample) in enumerate(zip(self._site_parts, self._sample_parts)):
+            row_cage = cage_of_sample[sample]  # -1 = not a later-timepoint row
+            row_is_later = row_cage >= 0
+            if not row_is_later.any():
+                continue
+            has_later_row[site[row_is_later]] = True
+            for letter in self.letters:
+                carried = row_is_later & (self._status_parts[letter][k] == _PRESENT)
+                if carried.any():
+                    carried_pairs[letter].append(
+                        np.unique(
+                            site[carried].astype(np.int64) * n_cages + row_cage[carried]
+                        )
+                    )
 
         # (a) a site without any later-timepoint row stays wanted
-        has_later_row = np.zeros(n_sites, dtype=bool)
-        has_later_row[site[row_is_later]] = True
-        needed |= ~has_later_row
+        needed = ~has_later_row
 
-        # (b) a site where some rise has a carrier: per letter, the (site, cage)
-        # pairs with a "present" later row, matched against the rises' pairs.
-        n_cages = max(len(cage_number), 1)
+        # (b) a site where some rise has a carrier: the rises' own (site, cage)
+        # pairs matched against the carried pairs of their letter.
         rise_cage = np.array(
             [cage_number.get(cage, -1) for cage in self._rise_cage], dtype=np.int64
         )
         for letter in self.letters:
-            parts = self._status_parts[letter]
-            codes = np.concatenate(parts) if parts else np.empty(0, dtype=np.uint8)
-            carried = row_is_later & (codes == _PRESENT)
-            carried_pairs = np.unique(site[carried] * n_cages + row_cage[carried])
+            pairs = carried_pairs[letter]
+            if not pairs:
+                continue  # nobody carries this letter later: no site added
             # rises of this letter whose cage has a later-timepoint sample
             mine = np.flatnonzero((self._rise_letter == letter) & (rise_cage >= 0))
             has_carrier = np.isin(
-                self._rise_site[mine] * n_cages + rise_cage[mine], carried_pairs
+                self._rise_site[mine] * n_cages + rise_cage[mine],
+                np.unique(np.concatenate(pairs)),
             )
             needed[self._rise_site[mine[has_carrier]]] = True
         return self.sites[needed].to_frame(index=False)
@@ -1015,6 +1088,8 @@ GENE_CAGE_COLUMNS = [
     "group",
     "replicate",
     "n_de_novo",
+    # of the counted events, those worded exactly "de_novo"; reported only
+    "n_de_novo_strict",
     "n_block_excluded",
     "covered_bp",
     "gene_length",
@@ -1070,7 +1145,9 @@ def gene_tables(
     the comparison's (group, replicate) pairs so a cage with nothing readable
     still gets its zero rows.
 
-    Gene x cage: ``n_de_novo`` (counted events in the gene), ``n_block_excluded``
+    Gene x cage: ``n_de_novo`` (counted events in the gene),
+    ``n_de_novo_strict`` (how many of those are worded exactly ``de_novo``; see
+    "The strict count" below), ``n_block_excluded``
     (block rows dropped by ``block_rule: exclude``), ``covered_bp`` (readable bases inside the
     gene; the denominator, decision 7), ``gene_length``, ``covered_fraction =
     covered_bp / gene_length``, ``entered`` (``covered_bp > 0`` and the
@@ -1078,6 +1155,22 @@ def gene_tables(
     n_de_novo / covered_bp`` (NaN when not entered).  A cage that does not
     enter for a gene reports ``covered_bp 0`` and ``n_de_novo 0`` so the tests
     never see it, while ``covered_fraction`` keeps the real number.
+
+    The strict count.  ``n_de_novo`` counts two words: ``de_novo`` (no covered
+    earlier sample holds a single read of the allele) and
+    ``de_novo_below_detection`` (some earlier sample holds a read or more,
+    under the detection bar).  ``n_de_novo_strict`` is the part of
+    ``n_de_novo`` that carries the first word.  It is reported so a reader can
+    see how much of a gene's count rests on the stricter evidence; the rate,
+    the cage total and both tests keep using ``n_de_novo``.  Why it matters:
+    the more earlier samples are searched, the likelier one stray read turns
+    up, so in a large cohort most counted events can carry the weaker word.
+    Example: a gene with events at 150 (``de_novo``) and 160
+    (``de_novo_below_detection``) in one cage has ``n_de_novo`` 2 and
+    ``n_de_novo_strict`` 1.  A block row counted under ``block_rule: once`` is
+    worded ``block_event``, so it is in ``n_de_novo`` and never in the strict
+    count.  A cage that does not enter reports 0, as for ``n_de_novo``; an
+    event inside two overlapping genes is strict for each of them.
 
     Cage: ``n_de_novo_total`` = every counted event of the cage, inside a gene
     or not (an intergenic event is part of the genome's rate), and
@@ -1176,6 +1269,14 @@ def gene_tables(
         )
     cage_and_gene = ["group", "replicate", "gene_id"]
     n_by_gene = counted_per_gene.groupby(cage_and_gene).size()
+    # The strict part of the same rows: the counted events whose word is
+    # exactly "de_novo".  Taken from counted_per_gene, so it can never exceed
+    # n_by_gene and it follows the same two-gene rule.
+    strict_by_gene = (
+        counted_per_gene[counted_per_gene["origin"] == ORIGIN_DE_NOVO]
+        .groupby(cage_and_gene)
+        .size()
+    )
     blocks_by_gene = (
         one_row_per_named_gene(excluded_blocks).groupby(cage_and_gene).size()
     )
@@ -1198,6 +1299,12 @@ def gene_tables(
                     "group": group,
                     "replicate": replicate,
                     "n_de_novo": n,
+                    # zero when the cage did not enter, like n_de_novo
+                    "n_de_novo_strict": (
+                        int(strict_by_gene.get((group, replicate, gid), 0))
+                        if entered
+                        else 0
+                    ),
                     "n_block_excluded": int(
                         blocks_by_gene.get((group, replicate, gid), 0)
                     ),
@@ -1291,8 +1398,9 @@ def _count_one_mag(job: dict) -> tuple[str, pd.DataFrame, pd.DataFrame, dict]:
     mag_id = job["mag_id"]
     tps: Timepoints = job["tps"]
     earlier, later = str(tps.earlier), str(tps.later)
-    mean_changes = pd.read_parquet(job["mean_change_path"])
-    rises = cage_rises(mean_changes, job["groups"])
+    # Only the rows with a rise are ever held (read_cage_rises): the table
+    # itself is tens of millions of rows for a heavy MAG.
+    rises = read_cage_rises(job["mean_change_path"], job["groups"])
 
     # Readable bases: one bit per position per cage and timepoint, from the
     # paired mice only (decision 7), at the comparison's two timepoints.

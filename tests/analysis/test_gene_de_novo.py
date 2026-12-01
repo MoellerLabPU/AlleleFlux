@@ -18,8 +18,12 @@ are chosen so every expected number can be checked by eye:
 
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
@@ -29,6 +33,7 @@ from alleleflux.scripts.analysis.gene_de_novo import (
     covered_bp_by_gene,
     covered_bp_total,
     paired_samples,
+    read_cage_rises,
 )
 
 BASES = ("A", "T", "G", "C")
@@ -91,6 +96,165 @@ class TestCageRises:
         mc = _mean_changes([("c1", "g1", 10, "cageA", "fat", -0.3, 0.3, 0.0, 0.0)])
         with pytest.raises(ValueError, match="G_frequency_diff_mean"):
             cage_rises(mc.drop(columns=["G_frequency_diff_mean"]), ("fat", "ctl"))
+
+
+def _write_mean_change_file(path, n_rows, *, rise_share, row_group_rows, seed):
+    """A mean-change file with the column types the pipeline writes.
+
+    ``contig`` and ``gene_id`` are plain (large) strings, ``gene_id`` empty
+    between genes; ``replicate`` and ``group`` are dictionary columns; the four
+    changes are 32-bit floats; ``subjectID_count`` is a 64-bit integer.  Rows
+    come in two halves written one after the other, and each half knows other
+    cages, so the dictionaries differ between the pieces of the file.  A share
+    ``rise_share`` of the rows has one letter up by 0.25 and another down by
+    0.25; a few changes are missing (NaN); the rest is zero, as in a real
+    table, where most (position, cage) rows did not move.  Returns the number
+    of rows with a rise in group ``fat`` or ``ctl`` (group ``oth`` is in the
+    file too and must be dropped by the reader).
+    """
+    rng = np.random.default_rng(seed)
+    cages = {  # cage -> group; the first half of the file never sees the last three
+        "cage1": "fat",
+        "cage2": "fat",
+        "cage3": "ctl",
+        "cage4": "ctl",
+        "cage5": "fat",
+        "cage6": "ctl",
+        "cage7": "oth",
+    }
+    names = list(cages)
+    writer, n_rises = None, 0
+    for known in (names[:4], names[2:]):
+        n = n_rows // 2
+        cage = rng.choice(known, size=n)
+        group = np.array([cages[c] for c in cage])
+        change = np.zeros((n, 4), dtype=np.float32)
+        rose = rng.random(n) < rise_share
+        up = rng.integers(0, 4, size=n)
+        down = (up + rng.integers(1, 4, size=n)) % 4  # never the same letter
+        rows = np.flatnonzero(rose)
+        change[rows, up[rows]] = 0.25
+        change[rows, down[rows]] = -0.25
+        change[rng.random((n, 4)) < 0.001] = np.nan  # a change that is missing
+        n_rises += int(((change > 0).any(axis=1) & (group != "oth")).sum())
+        gene = np.array([f"g{k}" for k in rng.integers(0, 50, size=n)], dtype=object)
+        gene[rng.random(n) < 0.2] = None  # between genes
+        table = pa.table(
+            {
+                "contig": pa.array(rng.choice(["c1", "c2", "c3"], size=n)).cast(
+                    pa.large_string()
+                ),
+                "gene_id": pa.array(gene, type=pa.large_string()),
+                "position": pa.array(rng.integers(0, 50_000, size=n).astype(np.int32)),
+                "replicate": pa.array(cage).dictionary_encode(),
+                "group": pa.array(group).dictionary_encode(),
+                "A_frequency_diff_mean": pa.array(change[:, 0]),
+                "T_frequency_diff_mean": pa.array(change[:, 1]),
+                "G_frequency_diff_mean": pa.array(change[:, 2]),
+                "C_frequency_diff_mean": pa.array(change[:, 3]),
+                "subjectID_count": pa.array(rng.integers(1, 4, size=n)),
+            }
+        )
+        if writer is None:
+            writer = pq.ParquetWriter(path, table.schema)
+        writer.write_table(table, row_group_size=row_group_rows)
+    writer.close()
+    return n_rises
+
+
+# Run in a fresh process: prints the highest memory the process ever held.
+# With "-" as the path nothing is read, which gives the cost of the imports.
+_PEAK_MEMORY_OF_READING = """
+import resource, sys
+from alleleflux.scripts.analysis.gene_de_novo import read_cage_rises
+if sys.argv[1] != "-":
+    print("rises", len(read_cage_rises(sys.argv[1], ("fat", "ctl"))))
+print("peak_kb", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+"""
+
+
+def _reading_in_a_fresh_process(path):
+    """-> (number of rises or None, the process's highest memory in bytes)."""
+    done = subprocess.run(
+        [sys.executable, "-c", _PEAK_MEMORY_OF_READING, str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    said = dict(line.split() for line in done.stdout.splitlines())
+    rises = int(said["rises"]) if "rises" in said else None
+    return rises, int(said["peak_kb"]) * 1024
+
+
+class TestReadCageRises:
+    """The rises straight from a mean-change FILE, without ever holding the
+    whole table: a heavy genome's file has tens of millions of rows and only a
+    few percent of them carry a rise."""
+
+    def test_the_file_gives_the_rises_of_the_whole_table(self, tmp_path):
+        """Every column, value, type and the row order as ``cage_rises`` gives
+        them for the table read in one go; with pieces far smaller than the
+        file's row groups and with pieces larger than the file."""
+        path = tmp_path / "M_allele_frequency_changes_mean.parquet"
+        n_rises = _write_mean_change_file(
+            path, 6_000, rise_share=0.1, row_group_rows=700, seed=3
+        )
+        expected = cage_rises(pd.read_parquet(path), ("fat", "ctl"))
+        assert len(expected) >= n_rises > 100  # a row can hold two rises (NaN aside)
+        assert set(expected["replicate"]) == {f"cage{k}" for k in range(1, 7)}
+        for batch_rows in (97, 700, 100_000):
+            pd.testing.assert_frame_equal(
+                read_cage_rises(path, ("fat", "ctl"), batch_rows=batch_rows), expected
+            )
+
+    def test_group_names_compare_as_text(self, tmp_path):
+        mc = _mean_changes([("c1", "g1", 10, "cageA", 40, -0.3, 0.3, 0.0, 0.0)])
+        path = tmp_path / "M_allele_frequency_changes_mean.parquet"
+        mc.to_parquet(path, index=False)
+        out = read_cage_rises(path, ("40", "AL"))
+        assert len(out) == 1 and out.group.item() == "40"
+
+    def test_a_file_without_any_rise_gives_an_empty_table(self, tmp_path):
+        mc = _mean_changes([("c1", "g1", 10, "cageA", "fat", 0.0, 0.0, 0.0, 0.0)])
+        path = tmp_path / "M_allele_frequency_changes_mean.parquet"
+        mc.to_parquet(path, index=False)
+        out = read_cage_rises(path, ("fat", "ctl"))
+        assert out.empty
+        pd.testing.assert_frame_equal(
+            out, cage_rises(pd.read_parquet(path), ("fat", "ctl"))
+        )
+
+    def test_missing_diff_column_raises(self, tmp_path):
+        mc = _mean_changes([("c1", "g1", 10, "cageA", "fat", -0.3, 0.3, 0.0, 0.0)])
+        path = tmp_path / "M_allele_frequency_changes_mean.parquet"
+        mc.drop(columns=["G_frequency_diff_mean"]).to_parquet(path, index=False)
+        with pytest.raises(ValueError, match="G_frequency_diff_mean"):
+            read_cage_rises(path, ("fat", "ctl"))
+
+    def test_reading_takes_less_memory_than_the_table_held_once(self, tmp_path):
+        """2 million rows, 2 % of them with a rise, in row groups of 100,000.
+
+        The ceiling comes from what the job needs, not from what any version
+        happens to use: the rises are a few percent of the rows, so reading
+        them must cost less than holding the table ONCE as a plain table
+        (the least a whole-table read can cost; with the labels turned into
+        text and the copies made on the way it was about 400 bytes a row on a
+        9.6 million-row table).  Measured as the highest memory of a fresh
+        process that reads the file, minus that of one that only imports.
+        """
+        path = tmp_path / "M_allele_frequency_changes_mean.parquet"
+        n_rises = _write_mean_change_file(
+            path, 2_000_000, rise_share=0.02, row_group_rows=100_000, seed=9
+        )
+        table_held_once = int(pd.read_parquet(path).memory_usage(index=False).sum())
+        _, imports_only = _reading_in_a_fresh_process("-")
+        rises, reading = _reading_in_a_fresh_process(path)
+        assert rises >= n_rises > 30_000  # the work was done
+        added = reading - imports_only
+        assert added < table_held_once, (
+            f"reading the rises added {added / 1e6:.0f} MB; the whole table held "
+            f"once is {table_held_once / 1e6:.0f} MB"
+        )
 
 
 def _sheet(rows):
@@ -1151,6 +1315,101 @@ class TestGeneTables:
         # the events file keeps the id exactly as the profile wrote it
         pd.testing.assert_frame_equal(events, before)
 
+    # ---- the strict count: of the counted events, those worded exactly
+    # "de_novo" (no covered earlier sample holds a single read of the allele).
+    # It sits beside n_de_novo and is reported only; no test reads it.
+    def test_strict_count_is_the_de_novo_word_alone(self):
+        # g1 in cage A: a clean de novo (150), one with a stray earlier read
+        # under the bar (160) and one standing variant (170, never counted).
+        # g2 in cage B: only a below-the-bar one (450).
+        events = [
+            _event("fat", "A", 150, "g1", "G"),
+            _event("fat", "A", 160, "g1", "C", origin="de_novo_below_detection"),
+            _event("fat", "A", 170, "g1", "T", origin="standing_variation"),
+            _event("fat", "B", 450, "g2", "G", origin="de_novo_below_detection"),
+        ]
+        readable = _readable(
+            {
+                ("fat", "A"): slice(0, 1200),
+                ("fat", "B"): slice(0, 1200),
+                ("ctl", "C"): slice(0, 1200),
+            }
+        )
+        gene_cage, totals = self._run(events, readable)
+        # the new column sits right after the count it is a part of
+        assert (
+            GENE_CAGE_COLUMNS.index("n_de_novo_strict")
+            == GENE_CAGE_COLUMNS.index("n_de_novo") + 1
+        )
+        assert list(gene_cage.columns) == GENE_CAGE_COLUMNS
+        gc = gene_cage.set_index(["group", "replicate", "gene_id"])
+        in_a = gc.loc[("fat", "A", "g1")]
+        assert (in_a.n_de_novo, in_a.n_de_novo_strict) == (2, 1)
+        in_b = gc.loc[("fat", "B", "g2")]
+        assert (in_b.n_de_novo, in_b.n_de_novo_strict) == (1, 0)
+        # the other seven rows hold no event of either word
+        assert gene_cage["n_de_novo"].sum() == 3
+        assert gene_cage["n_de_novo_strict"].sum() == 1
+        assert (gene_cage["n_de_novo_strict"] <= gene_cage["n_de_novo"]).all()
+        # a sub-count only: the rate and the cage total still use both words
+        # (cage A: 2 events over g1's 300 bases, 2 in the genome)
+        assert in_a.rate == pytest.approx(2 / 300)
+        assert in_b.rate == pytest.approx(1 / 300)
+        tot = totals.set_index(["group", "replicate"])
+        assert tot.loc[("fat", "A"), "n_de_novo_total"] == 2
+        assert tot.loc[("fat", "B"), "n_de_novo_total"] == 1
+
+    def test_a_block_row_counted_once_is_never_strict(self):
+        # under block_rule "once" a block row is a counted event, but its word
+        # is "block_event", so it is not a strict de novo
+        events = [
+            _event("fat", "A", 150, "g1", "G", origin="block_event"),
+            _event("fat", "A", 160, "g1", "C", origin="block_event"),
+        ]
+        readable = _readable(
+            {("fat", "A"): slice(0, 1200), ("fat", "B"): None, ("ctl", "C"): None}
+        )
+        gc, _ = self._run(events, readable, block_rule="once")
+        row = gc.set_index(["group", "replicate", "gene_id"]).loc[("fat", "A", "g1")]
+        assert (row.n_de_novo, row.n_de_novo_strict) == (2, 0)
+        gc, _ = self._run(events, readable)  # the default rule drops the block
+        row = gc.set_index(["group", "replicate", "gene_id"]).loc[("fat", "A", "g1")]
+        assert (row.n_de_novo, row.n_de_novo_strict, row.n_block_excluded) == (0, 0, 2)
+
+    def test_a_strict_event_inside_two_overlapping_genes_is_strict_for_each(self):
+        # 150 (g1) and 500 (g2) carry the weaker word; 390 sits in the stretch
+        # both genes share and is a clean de novo: strict for g1 AND for g2
+        events = [
+            _event("fat", "A", 150, "g1", "G", origin="de_novo_below_detection"),
+            _event("fat", "A", 390, "g2,g1", "C"),
+            _event("fat", "A", 500, "g2", "T", origin="de_novo_below_detection"),
+        ]
+        readable = _readable(
+            {("fat", "A"): slice(0, 1200), ("fat", "B"): None, ("ctl", "C"): None}
+        )
+        gene_cage, _ = self._run(events, readable, genes=_overlapping_genes_frame())
+        gc = gene_cage.set_index(["group", "replicate", "gene_id"])
+        for gene in ("g1", "g2"):
+            row = gc.loc[("fat", "A", gene)]
+            assert (row.n_de_novo, row.n_de_novo_strict) == (2, 1)
+        # one strict event, named by two genes
+        assert gene_cage["n_de_novo_strict"].sum() == 2
+
+    def test_a_cage_that_did_not_enter_reports_strict_zero(self):
+        # cage B reads 200 of g2's 300 bases; with the bar at 0.8 it does not
+        # enter for g2, so its clean de novo there is in neither count
+        events = [_event("fat", "B", 450, "g2", "G")]
+        readable = _readable(
+            {("fat", "A"): None, ("fat", "B"): slice(0, 600), ("ctl", "C"): None}
+        )
+        gc, _ = self._run(events, readable, min_gene_covered_fraction=0.8)
+        row = gc.set_index(["group", "replicate", "gene_id"]).loc[("fat", "B", "g2")]
+        assert not row.entered
+        assert (row.n_de_novo, row.n_de_novo_strict) == (0, 0)
+        gc, _ = self._run(events, readable)  # bar at 0: the cage enters
+        row = gc.set_index(["group", "replicate", "gene_id"]).loc[("fat", "B", "g2")]
+        assert (row.n_de_novo, row.n_de_novo_strict) == (1, 1)
+
 
 # ---------------------------------------------------------------------------
 # Task 6: the classifier in bulk, and the CLI end to end
@@ -1686,6 +1945,9 @@ class TestGeneDeNovoCLI:
             2,
             0,
         )
+        # both planted events are worded "de_novo" (checked on the events file
+        # below), so the strict count equals the counted events here
+        assert (row.n_de_novo_strict_trt, row.n_de_novo_strict_ctl) == (2, 0)
         assert row.expected_trt == pytest.approx(2 * 300 / 1000)
         # the control cages caught nothing anywhere in the genome, so the
         # gene's fair share there is 0: no expectation to test against
@@ -1699,6 +1961,13 @@ class TestGeneDeNovoCLI:
         genes = pd.read_csv(os.path.join(out, "M1_gene_de_novo_genes.tsv"), sep="\t")
         assert list(genes.columns) == GENE_CAGE_COLUMNS and len(genes) == 4
         assert (genes["covered_bp"] == 300).all()
+        # one clean de novo in each treatment cage, none in control
+        assert genes.set_index("replicate")["n_de_novo_strict"].to_dict() == {
+            "A": 1,
+            "B": 1,
+            "C": 0,
+            "D": 0,
+        }
         cages = pd.read_csv(os.path.join(out, "M1_gene_de_novo_cages.tsv"), sep="\t")
         assert list(cages.columns) == CAGE_TOTAL_COLUMNS
         assert cages.set_index("replicate")["n_de_novo_total"].to_dict() == {
@@ -1932,6 +2201,7 @@ class TestGeneDeNovoCLI:
 # Reading less: the later timepoint first, and one pass per file
 # ---------------------------------------------------------------------------
 
+import tracemalloc
 from collections import Counter
 
 from alleleflux.scripts.analysis import gene_de_novo as gene_de_novo_module
@@ -1983,6 +2253,56 @@ class TestLaterTimepointFirst:
         gatherer = self._gatherer([_rise("cageA", "fat", 2000)])
         gatherer.add(_rows(counts))
         assert self._positions(gatherer.sites_needing_a_baseline("post")) == []
+
+    def test_an_earlier_carrier_in_the_same_batch_adds_no_site(self):
+        """One batch holding earlier AND later rows, a single cage with later
+        samples.  m1 carries T at 2100 at the EARLIER timepoint only; later,
+        everyone reads A at both sites.  No site needs a baseline: the earlier
+        row must not be taken for a later carrier of the cage, at its own site
+        or at the neighbouring one."""
+        mice = ("m1", "m2")  # cage A only
+        counts = _background([2000, 2100], mice=mice)  # pre and post
+        counts[("m1", "pre", 2100)] = (20, 0, 0, 20)
+        gatherer = self._gatherer(
+            [_rise("cageA", "fat", 2000), _rise("cageA", "fat", 2100)]
+        )
+        gatherer.add(_rows(counts))
+        assert self._positions(gatherer.sites_needing_a_baseline("post")) == []
+
+    def test_rows_added_sample_by_sample_count_like_one_batch(self):
+        """The cache is read one sample after the other, so the rows arrive in
+        many batches, and a carrier can sit in any of them.
+
+        ========  ==========  ==========  ==========
+        batch     site 2000   site 2100   site 2200
+        ========  ==========  ==========  ==========
+        1st, m1   reads A     carries T   no row
+        2nd, m2   carries T   reads A     reads A
+        ========  ==========  ==========  ==========
+
+        T rose in their cage at all three sites.  2000 needs a baseline for
+        the second batch's carrier, 2100 for the first batch's; 2200 does not:
+        its only later row comes with the second batch and nobody carries it
+        (a site without any later row would stay wanted)."""
+        first = _rows(
+            {("m1", "post", 2000): (40, 0, 0, 0), ("m1", "post", 2100): (20, 0, 0, 20)}
+        )
+        second = _rows(
+            {
+                ("m2", "post", 2000): (20, 0, 0, 20),
+                ("m2", "post", 2100): (40, 0, 0, 0),
+                ("m2", "post", 2200): (40, 0, 0, 0),
+            }
+        )
+        rises = [_rise("cageA", "fat", p) for p in (2000, 2100, 2200)]
+        one_by_one = self._gatherer(rises)
+        one_by_one.add(first)
+        one_by_one.add(second)
+        at_once = self._gatherer(rises)
+        at_once.add(pd.concat([first, second], ignore_index=True))
+        wanted = [2000, 2100]
+        assert self._positions(one_by_one.sites_needing_a_baseline("post")) == wanted
+        assert self._positions(at_once.sites_needing_a_baseline("post")) == wanted
 
     def test_a_site_without_any_later_row_is_still_read_elsewhere(self):
         """No later-timepoint row at 2100: whether the site has a row at all
@@ -2061,6 +2381,95 @@ class TestLaterTimepointFirst:
         assert 0 < len(needed) < len(positions)
         assert less.n_rows < everything.n_rows
         assert len(set(whole["origin"])) >= 4
+
+    def test_naming_the_sites_takes_little_memory_beside_the_stored_rows(self):
+        """A heavy genome holds hundreds of millions of later-timepoint rows
+        when the sites are named (12 bytes a row with four letters).  The step
+        must not build anything as large as those rows a second time: in a
+        cohort run it took one worker from about 30 GB to 62 GB.
+
+        The ceiling comes from what the step has to hold, not from what any
+        version happens to use.  Two parts:
+
+        * per stored row: the working arrays for ONE stored piece, the (site,
+          cage) pairs that carry the letter, and one flag per site.  Here a
+          piece is one sample, 1/40 of the rows, so a quarter of the stored
+          bytes is generous; joining every piece into 64-bit arrays takes more
+          than twice the stored bytes.
+        * per rise: matching the rises against the carried pairs takes a few
+          8-byte numbers for each rise (its cage, its pair, the copies the
+          lookup sorts): 64 bytes a rise.  This part does not grow with the
+          stored rows; a heavy MAG has hundreds of stored rows per rise.
+
+        Numbers: 20,000 sites x 40 later samples = 800,000 rows, 9 bytes each
+        (site number 4, sample number 4, one letter's verdict 1) = 7.2 MB
+        stored -> 1.8 MB; 40,000 rises x 64 bytes = 2.56 MB; ceiling 4.36 MB.
+        """
+        n_sites, mice_per_cage = 20_000, 5
+        positions = np.arange(1000, 1000 + n_sites)
+        cages = [(f"cage{k}", "fat" if k < 4 else "ctl") for k in range(8)]
+        # T rose in one fat cage and one control cage at every site.
+        rises = pd.DataFrame(
+            {
+                "contig": "c1",
+                "position": np.repeat(positions, 2),
+                "gene_id": "g1",
+                "replicate": np.tile(["cage0", "cage5"], n_sites),
+                "group": np.tile(["fat", "ctl"], n_sites),
+                "allele": "T",
+                "diff_mean": 0.5,
+                "subjectID_count": mice_per_cage,
+            }
+        )
+        # Every tenth site: the LAST mouse of cage5 reads 20 A / 20 T later (its
+        # rows are the 30th of 40 batches).  Everyone else reads 40 A everywhere.
+        carried = positions % 10 == 0
+        gatherer = self._gatherer(rises)
+        n_rows = 0
+        for k, (cage, group) in enumerate(cages):
+            for m in range(mice_per_cage):
+                t_reads = np.where(carried & (k == 5) & (m == mice_per_cage - 1), 20, 0)
+                gatherer.add(  # one batch = one sample, as the cache is read
+                    pd.DataFrame(
+                        {
+                            "contig": "c1",
+                            "position": positions,
+                            "sample_id": f"{cage}_m{m}_post",
+                            "subjectID": f"{cage}_m{m}",
+                            "replicate": cage,
+                            "group": group,
+                            "timepoint": "post",
+                            "A": 40 - t_reads,
+                            "C": 0,
+                            "G": 0,
+                            "T": t_reads,
+                            "total_coverage": 40,
+                        }
+                    )
+                )
+                n_rows += n_sites
+        stored_bytes = n_rows * (4 + 4 + 1)
+        ceiling = stored_bytes / 4 + len(rises) * 64
+
+        # Only what the step itself allocates is counted: tracing starts after
+        # the rows are stored (numpy reports its arrays to tracemalloc).
+        tracemalloc.start()
+        try:
+            before, _ = tracemalloc.get_traced_memory()
+            tracemalloc.reset_peak()
+            needed = gatherer.sites_needing_a_baseline("post")
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        added = peak - before
+
+        # the answer itself, on a large input: the carried sites and only those
+        assert self._positions(needed) == positions[carried].tolist()
+        assert added < ceiling, (
+            f"naming the sites added {added / 1e6:.1f} MB beside "
+            f"{stored_bytes / 1e6:.1f} MB of stored rows and {len(rises):,} rises "
+            f"(ceiling {ceiling / 1e6:.2f} MB)"
+        )
 
     def test_each_cache_file_is_read_once_and_the_others_only_where_needed(
         self, tmp_path, monkeypatch

@@ -16,6 +16,20 @@ an overdispersion scale.
   per readable base faster in one group than in the other?  One rate per
   group, pooled under the null.
 
+Which genes Test A tests.  Every gene with a non-zero expectation, whether
+it collected an event or not.  A gene nobody hit was still examined: it had
+the chance to be hit, so it belongs in the multiple-testing family.  Leaving
+such genes out would correct only over the genes that were hit, which is
+judging luck among the winners.  Example: 200 genes of equal length, eight
+cages, three cages hold one event each in three different genes.  Each hit
+gene reads p = 0.011.  Corrected over the 3 hit genes, q = 0.011 and all three
+are called; corrected over the 200 examined genes, q = 0.011 * 200 / 3 = 0.75
+and none is.  A gene with no event has rate ratio 0 and the statistic
+``2 * sum(e)``.  Because the test is two-sided it can be significant for
+having FEWER events than its share when many were expected; a rate ratio
+below 1 marks such a cold gene.  (Test B still leaves a gene with no event in
+either group untested: it has nothing to compare.)
+
 Overdispersion.  A Poisson model trusts its counts exactly; a cage with a
 burst of events would make it overconfident.  Pearson's X2 over the
 residual degrees of freedom estimates how much noisier the cages are than
@@ -81,7 +95,9 @@ class RateTest:
     n
         Cages used (after dropping cages with no exposure in Test A).
     note
-        ``""`` when tested, else why not: ``no_events`` / ``no_exposure``;
+        ``""`` when tested, else why not: ``no_exposure`` (either test);
+        ``no_events`` (Test B only: neither group has an event in the gene;
+        Test A tests such a gene, see ``gene_vs_genome``);
         ``no_residual_df`` for Test B with one cage per group (no replicate,
         no dispersion estimate: untestable, effect size still reported).
     df_resid
@@ -115,8 +131,8 @@ class RateTest:
     p_value_raw_f: float = math.nan
 
 
-def _untestable(note: str, n: int, rate_ratio: float = math.nan) -> RateTest:
-    return RateTest(rate_ratio, math.nan, math.nan, math.nan, n, note, 0)
+def _untestable(note: str, n: int) -> RateTest:
+    return RateTest(math.nan, math.nan, math.nan, math.nan, n, note, 0)
 
 
 def _as_float(name: str, values) -> np.ndarray:
@@ -160,12 +176,15 @@ def gene_vs_genome(observed, expected) -> RateTest:
     Such a cage observing an event is impossible by construction (the gene
     tables zero a gene the cage did not read) and raises.
 
-    Untestable: no events at all (``rate_ratio 0``, note ``no_events``; a
-    gene nobody hit is not "p = 1", it is unmeasured) or no exposure
-    (note ``no_exposure``).
+    A gene with no event at all is tested like any other (it was examined, so
+    it belongs in the multiple-testing family): rate ratio 0, statistic
+    ``2 * sum(e)`` (the limit of the formula above), dispersion 1.  Untestable
+    is only a gene with no exposure (note ``no_exposure``): no kept cage, so
+    nothing to compare against.
 
-    Example: o = [3, 0, 1], e = [0.2, 0.14, 0.5] -> rr 4.76, LRT 6.17,
-    dispersion 2.94, p 0.147 (see the module docstring).
+    Examples: o = [3, 0, 1], e = [0.2, 0.14, 0.5] -> rr 4.76, LRT 6.17,
+    dispersion 2.94, p 0.147 (see the module docstring).  o = [0, 0, 0, 0],
+    e = [0.3] * 4 -> rr 0, LRT 2.4, dispersion 1, p 0.121.
     """
     o = _as_float("observed", observed)
     e = _as_float("expected", expected)
@@ -190,7 +209,44 @@ def gene_vs_genome(observed, expected) -> RateTest:
         return _untestable(NOTE_NO_EXPOSURE, 0)
     total_o, total_e = float(o.sum()), float(e.sum())
     if total_o == 0:
-        return _untestable(NOTE_NO_EVENTS, n, rate_ratio=0.0)
+        # Nobody hit the gene, but it WAS examined: every kept cage could have
+        # hit it.  It therefore gets a p-value like any other gene, and with
+        # it a place in the BH family.  Leaving it out (the rule until
+        # 2026-12) corrected only over the genes that had been hit, which is
+        # judging luck among the winners: with 3 single-event genes among 200
+        # examined, each hit gene read q 0.011 where 0.75 is the honest
+        # number.
+        #
+        # The numbers are the limits of the formulas below as the count goes
+        # to zero.  Rate ratio: 0 / sum(e) = 0.  Statistic: the best story
+        # (rate ratio 0) gives the observed zeros probability 1, the boring
+        # story (rate ratio 1) gives each cage exp(-e), so
+        # 2 * ln(best / boring) = 2 * sum(e).  Dispersion: every cage is
+        # predicted 0 and saw 0, there is nothing to disagree about, so the
+        # floor of 1 applies.  Four cages each expecting 0.3: statistic 2.4,
+        # p = chi2.sf(2.4, 1) = 0.121.
+        #
+        # The test is two-sided, so a gene with no event where many were
+        # expected (sum(e) above about 1.9) reads p < 0.05 for having FEWER
+        # than its share; its rate ratio of 0 says which side it is on.
+        lrt = 2.0 * total_e
+        df_resid = max(n - 1, 0)
+        p_chi2, p_f = _both_curves(lrt, df_resid)
+        return RateTest(
+            0.0,
+            lrt,
+            1.0,
+            p_chi2,
+            n,
+            "",
+            df_resid,
+            # no discount was applied, so the raw twins equal the discounted ones
+            p_value_raw=p_chi2,
+            p_value_chi2=p_chi2,
+            p_value_f=p_f,
+            p_value_raw_chi2=p_chi2,
+            p_value_raw_f=p_f,
+        )
     # Hand case used throughout: o = [3, 0, 1], e = [0.2, 0.14, 0.5].
     #
     # 1. The rate ratio.  Pool the group's cages: 4 events seen where 0.84
@@ -393,11 +449,14 @@ NOTE_BELOW_FLOOR = "below_cage_floor"
 
 
 def _group_columns(group: str) -> list[str]:
-    """Test A's block for one group: house picks with their q first, then the
-    diagnostic twins (statistic on both curves, discounted and raw), then the note."""
+    """Test A's block for one group: the counts, the house picks with their q,
+    then the diagnostic twins (statistic on both curves, discounted and raw),
+    then the note.  ``n_de_novo_strict_{group}`` is a reported count that no
+    statistic reads (see ``test_every_gene``)."""
     return [
         f"n_cages_{group}",
         f"n_de_novo_{group}",
+        f"n_de_novo_strict_{group}",
         f"expected_{group}",
         f"rate_ratio_vs_genome_{group}",
         f"dispersion_{group}",
@@ -454,9 +513,13 @@ def _bh(frame: pd.DataFrame, p_col: str, q_col: str, by_mag: bool) -> None:
     """Benjamini-Hochberg over the tested (non-NaN) p-values of one family, in place.
 
     One family = one column; genes whose test did not run (NaN p) are left
-    out of the correction and keep a NaN q.  ``by_mag`` corrects each genome's
-    genes on their own (mirrors ``statistics.fdr_group_by_mag_id``); otherwise
-    every gene of the comparison is one family.
+    out of the correction and keep a NaN q.  Those are the genes below the
+    cage floor, the genes with no exposure and, for Test B only, the genes
+    with no event in either group.  For Test A a gene with no event IS tested
+    (``gene_vs_genome``), so its family is every examined gene, never just the
+    genes that were hit.  ``by_mag`` corrects each genome's genes on their own
+    (mirrors ``statistics.fdr_group_by_mag_id``); otherwise every gene of the
+    comparison, over all its genomes, is one family.
     """
     frame[q_col] = np.nan
     keys = frame["mag_id"] if by_mag else pd.Series("all", index=frame.index)
@@ -493,6 +556,17 @@ def test_every_gene(
       ``rate_{a}``, ``rate_{b}`` (pooled events / pooled bases) and
       ``rate_ratio_{a}_vs_{b}``.
 
+    Counts per group: ``n_cages_{group}`` (entered cages), ``n_de_novo_{group}``
+    (their events in the gene; the number both tests use) and
+    ``n_de_novo_strict_{group}`` (how many of those events are worded exactly
+    ``de_novo``, i.e. no covered earlier sample holds a single read of the
+    allele; the rest carry ``de_novo_below_detection``).  The strict count is
+    summed from the gene table's ``n_de_novo_strict`` over the same entered
+    cages and is REPORTED ONLY: no expectation, statistic, p-value or q-value
+    reads it.  Example: 4 events in a group of which 2 are strict gives
+    ``n_de_novo`` 4, ``n_de_novo_strict`` 2, and the same p-value as 4 strict
+    ones.  Both counts are filled below the cage floor too.
+
     Cage floor (decision 8): Test A for a group needs at least ``min_cages``
     entered cages of that group, Test B needs both groups at the floor;
     below it the note reads ``below_cage_floor`` and the statistics are NaN.
@@ -504,7 +578,11 @@ def test_every_gene(
     undiscounted twins ``p_value_raw_*`` (collaborator request 2026-11-04:
     the same statistic looked up without the cage-agreement discount, on
     the chi-square curve), each corrected over its tested genes only, per
-    genome when ``fdr_by_mag`` else over the whole comparison.  Beside them
+    genome when ``fdr_by_mag`` else over the whole comparison.  "Tested" is
+    wider for Test A than for Test B: Test A tests every gene at the cage
+    floor with a non-zero expectation, events or not, so a gene that was
+    examined and not hit still counts in the correction; Test B tests a gene
+    only when at least one group has an event in it.  Beside them
     (same request): the statistic itself (``lrt_*``), its residual df, and
     both statistics on both curves (``p_value_chi2_*``, ``p_value_f_*``,
     ``p_value_raw_chi2_*``, ``p_value_raw_f_*``), one of each pair being the
@@ -514,7 +592,11 @@ def test_every_gene(
     Worked case (the regression plant's shape, 4 cages per group, a 100-base
     gene in a 1,000-base genome where each treatment cage's only event is in
     that gene): treatment o = [1,1,1,1], e = [0.1]*4 -> rate ratio 10,
-    p 8.1e-4 (chi-square reference); control has no events -> ``no_events``;
+    p 8.1e-4 (chi-square reference); every other gene of the genome has no
+    treatment event and expects its own share of the four, so it is tested
+    too (a 100-base gene: statistic 2 * 0.4, p 0.37) and counts in the
+    treatment family; control has no event anywhere in the genome, so every
+    expectation there is 0 -> ``no_exposure``, nothing tested;
     between: 4 over 400 vs 0 over 400 -> ratio inf, p 0.057 on F(1, 6)
     (``df_resid_between`` 6); the same pattern over 8 cages per group gives
     p 0.005.
@@ -579,6 +661,10 @@ def test_every_gene(
             per_group[g] = (o, bases, e)
             rec[f"n_cages_{g}"] = int(len(cages))
             rec[f"n_de_novo_{g}"] = int(o.sum())
+            # Reported only: how many of those events are worded exactly
+            # "de_novo".  Summed over the same entered cages; no statistic
+            # below reads it.
+            rec[f"n_de_novo_strict_{g}"] = int(cages["n_de_novo_strict"].sum())
             rec[f"expected_{g}"] = float(e.sum())
             if len(cages) < min_cages:
                 rec.update(
