@@ -2562,3 +2562,114 @@ class TestBaselineScopeWithinGroupCLI(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+from alleleflux.scripts.analysis.baseline_presence import (  # noqa: E402
+    EVIDENCE_CODE_WORDS,
+    assess_counts,
+    assess_rows,
+)
+
+
+class TestAssessCounts(unittest.TestCase):
+    """The presence rule on plain arrays, with the verdict as a one-byte code.
+
+    A caller that judges hundreds of millions of rows (the gene-level de novo
+    count) cannot afford one Python word per row; it takes the code.  The
+    words of ``assess_rows`` are spelled from the same code, so there is one
+    rule and two ways to read its answer."""
+
+    BASES = ("A", "C", "G", "T")
+
+    @staticmethod
+    def _random_counts(seed, n=4000):
+        """Read counts with every case in them: no read, thin, deep, one or
+        two reads of a second letter, a clear second letter."""
+        rng = np.random.default_rng(seed)
+        depth = rng.choice([0, 1, 4, 5, 6, 29, 30, 60, 99, 100, 400], size=n)
+        counts = np.zeros((n, 4), dtype=np.int64)
+        major = rng.integers(0, 4, size=n)
+        minor = (major + rng.integers(1, 4, size=n)) % 4
+        minor_reads = np.minimum(rng.choice([0, 0, 1, 2, 3, 5, 20], size=n), depth)
+        counts[np.arange(n), major] = depth - minor_reads
+        counts[np.arange(n), minor] += minor_reads
+        return counts
+
+    def _row_by_row(self, counts, letter, min_freq, min_cov):
+        """The rule spelled out for one row at a time, as the docstring states it."""
+        words = []
+        for row in counts:
+            coverage, reads = int(row.sum()), int(row[self.BASES.index(letter)])
+            bar = int(MODEL[min(coverage, len(MODEL) - 1)])
+            if coverage < min_cov:
+                words.append(EVIDENCE_NOT_COVERED)
+            elif reads >= bar and reads / coverage >= min_freq:
+                words.append(EVIDENCE_PRESENT)
+            elif reads == 0:
+                words.append(EVIDENCE_ABSENT)
+            else:
+                words.append(EVIDENCE_BELOW_DETECTION)
+        return words
+
+    def test_the_code_order_is_fixed(self):
+        # stored one byte per row by the gene-level count: the order is a contract
+        self.assertEqual(
+            EVIDENCE_CODE_WORDS,
+            (
+                EVIDENCE_NOT_COVERED,
+                EVIDENCE_ABSENT,
+                EVIDENCE_BELOW_DETECTION,
+                EVIDENCE_PRESENT,
+            ),
+        )
+
+    def test_the_codes_are_the_rule_row_by_row(self):
+        seen = set()
+        for seed in range(3):
+            counts = self._random_counts(seed)
+            for letter in self.BASES:
+                got = assess_counts(counts, letter, MODEL, 0.05, 5)
+                self.assertEqual(got["status_code"].dtype, np.uint8)
+                words = [EVIDENCE_CODE_WORDS[c] for c in got["status_code"]]
+                self.assertEqual(words, self._row_by_row(counts, letter, 0.05, 5))
+                self.assertEqual(
+                    got["allele_present"].tolist(),
+                    [w == EVIDENCE_PRESENT for w in words],
+                )
+                seen |= set(words)
+        self.assertEqual(seen, set(EVIDENCE_CODE_WORDS))  # every verdict occurred
+
+    def test_assess_rows_spells_the_same_answer_in_words(self):
+        counts = self._random_counts(7)
+        rows = pd.DataFrame(counts, columns=list(self.BASES), index=range(100, 4100))
+        for letter in self.BASES:
+            arrays = assess_counts(counts, letter, MODEL, 0.05, 5)
+            frame = assess_rows(rows, letter, MODEL, 0.05, 5)
+            self.assertEqual(list(frame.index), list(rows.index))
+            self.assertEqual(
+                frame["allele_status"].tolist(),
+                [EVIDENCE_CODE_WORDS[c] for c in arrays["status_code"]],
+            )
+            self.assertEqual(frame["allele_status"].dtype, object)
+            for col in (
+                "allele_reads",
+                "total_reads",
+                "detection_threshold_reads",
+                "allele_frequency",
+                "allele_present",
+            ):
+                np.testing.assert_array_equal(frame[col].to_numpy(), arrays[col])
+
+    def test_the_docstring_example(self):
+        # bar 3 at 30x, min_cov 5: present, below detection, absent, not covered
+        counts = np.array([[25, 0, 5, 0], [29, 0, 1, 0], [30, 0, 0, 0], [2, 0, 0, 0]])
+        got = assess_counts(counts, "G", MODEL, 0.05, 5)
+        self.assertEqual(
+            [EVIDENCE_CODE_WORDS[c] for c in got["status_code"]],
+            [
+                EVIDENCE_PRESENT,
+                EVIDENCE_BELOW_DETECTION,
+                EVIDENCE_ABSENT,
+                EVIDENCE_NOT_COVERED,
+            ],
+        )

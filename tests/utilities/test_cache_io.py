@@ -426,3 +426,96 @@ class TestSeveralReadingsOfOnePass:
             list(
                 iter_cache_batches(three_sample_cache, "MAG_B", "pre", sites=_sites([]))
             )
+
+
+class TestSiteRows:
+    """ "WHICH wanted site is this row at?": the row number of the site in the
+    frame the matcher was made from, or -1.  The storing side of a reader uses
+    it to file a row under its site without building text per row."""
+
+    @pytest.mark.parametrize("as_category", [False, True])
+    def test_agrees_with_a_row_by_row_lookup_on_random_rows(self, as_category):
+        names = ["c1", "c2", "c10", "7", "long_contig_name_3"]
+        found = 0
+        for seed in range(25):
+            rng = np.random.default_rng(seed)
+            contigs = rng.choice(names, size=400)
+            positions = rng.integers(0, 60, size=400)
+            wanted = sorted(
+                {
+                    (str(rng.choice(names + ["absent"])), int(rng.integers(0, 60)))
+                    for _ in range(40)
+                }
+            )
+            rng.shuffle(wanted)  # the frame's own order, not a sorted one
+            wanted = [(str(c), int(p)) for c, p in wanted]
+            row_of = {pair: k for k, pair in enumerate(wanted)}
+            contig = pd.Series(contigs)
+            if as_category:
+                contig = contig.astype("category")
+            got = SiteMatcher(_sites(wanted)).site_rows(contig, positions)
+            expected = [
+                row_of.get((str(c), int(p)), -1) for c, p in zip(contigs, positions)
+            ]
+            assert got.tolist() == expected
+            found += sum(e >= 0 for e in expected)
+        assert found > 100  # the comparison is not vacuous
+
+    def test_a_site_listed_twice_is_its_first_row(self):
+        matcher = SiteMatcher(_sites([("c1", 5), ("c2", 7), ("c1", 5)]))
+        got = matcher.site_rows(pd.Series(["c1", "c2", "c1"]), np.array([5, 7, 6]))
+        assert got.tolist() == [0, 1, -1]
+
+    def test_a_row_without_a_contig_is_at_no_site(self):
+        contig = pd.Series(["c1", None, "c1"]).astype("category")
+        got = SiteMatcher(_sites([("c1", 5)])).site_rows(contig, np.array([5, 5, 5]))
+        assert got.tolist() == [0, -1, 0]
+
+    def test_no_wanted_site_and_no_row(self):
+        none = SiteMatcher(_sites([]))
+        assert none.site_rows(pd.Series(["c1"]), np.array([5])).tolist() == [-1]
+        some = SiteMatcher(_sites([("c1", 5)]))
+        assert some.site_rows(pd.Series([], dtype=object), np.array([])).tolist() == []
+
+
+class TestLabelsAsCategories:
+    """A reading may ask for the label columns in the compact form they are
+    stored in (a short list of names plus one small number per row) instead
+    of text for every row: a batch is one sample's rows, so the text is the
+    same few words repeated a million times."""
+
+    COLUMNS = ["A", "group", "subjectID", "replicate"]
+    LABELS = ["contig", "sample_id", "group", "subjectID", "replicate", "timepoint"]
+
+    def test_the_values_are_the_text_reading_s_values(self, three_sample_cache):
+        d = three_sample_cache
+        as_text = list(
+            iter_cache_views(d, "MAG_A", "pre", {"r": dict(columns=self.COLUMNS)})
+        )
+        compact = list(
+            iter_cache_views(
+                d, "MAG_A", "pre", {"r": dict(columns=self.COLUMNS, labels="category")}
+            )
+        )
+        assert len(as_text) == len(compact) == 3  # one batch per sample
+        for text, cat in zip(as_text, compact):
+            text, cat = text["r"], cat["r"]
+            assert list(cat.columns) == list(text.columns)
+            for col in self.LABELS:
+                assert isinstance(cat[col].dtype, pd.CategoricalDtype), col
+                assert text[col].dtype == object, col
+            pd.testing.assert_frame_equal(
+                cat.astype({col: str for col in self.LABELS}), text
+            )
+
+    def test_text_stays_the_default(self, three_sample_cache):
+        got = next(iter_cache_views(three_sample_cache, "MAG_A", "pre", {"r": {}}))["r"]
+        assert got["sample_id"].dtype == object and got["timepoint"].dtype == object
+
+    def test_an_unknown_form_raises(self, three_sample_cache):
+        with pytest.raises(ValueError, match="labels"):
+            list(
+                iter_cache_views(
+                    three_sample_cache, "MAG_A", "pre", {"r": dict(labels="codes")}
+                )
+            )

@@ -71,13 +71,14 @@ from alleleflux.scripts.analysis.allele_frequency._allele_freq_common import (
     NUCLEOTIDES,
 )
 from alleleflux.scripts.analysis.ani.null_model import build_error_model
+from alleleflux.scripts.analysis.ani.classify import BASES
 from alleleflux.scripts.analysis.baseline_presence import (
-    EVIDENCE_ABSENT,
     EVIDENCE_BELOW_DETECTION,
+    EVIDENCE_CODE_WORDS,
     EVIDENCE_NOT_COVERED,
     EVIDENCE_PRESENT,
     Timepoints,
-    assess_rows,
+    assess_counts,
     baseline_cutoff,
     baseline_rows,
     parse_comparison,
@@ -99,7 +100,7 @@ from alleleflux.scripts.statistics.poisson_rate_tests import (
     result_columns,
     test_every_gene,
 )
-from alleleflux.scripts.utilities.cache_io import iter_cache_views
+from alleleflux.scripts.utilities.cache_io import SiteMatcher, iter_cache_views
 from alleleflux.scripts.utilities.genes import load_genes  # noqa: F401 (re-export)
 from alleleflux.scripts.utilities.logging_config import setup_logging
 from alleleflux.scripts.utilities.sample_metadata import (
@@ -309,6 +310,70 @@ def paired_samples(sheet: pd.DataFrame, earlier: str, later: str) -> pd.DataFram
     return rows[rows["subjectID"].isin(both)].reset_index(drop=True)
 
 
+def _label_codes(values: pd.Series) -> tuple[np.ndarray, list[str]]:
+    """One label column as (a code per row, the names the codes point at).
+
+    ``values`` is a label column of a cache batch: categories (what a reading
+    with ``labels="category"`` hands out: a short list of names plus a small
+    number per row) or plain text.  The names come back as ``str`` either way,
+    so the two forms mean the same thing; a missing label reads ``"nan"``, as
+    it does when a column is turned into text.  Categories cost nothing per
+    row; text is numbered once here.
+
+    Example: categories ["cageA", "cageB"] with codes [1, 1, 0] -> ([1, 1, 0],
+    ["cageA", "cageB"]); text ["x", "y", "x"] -> ([0, 1, 0], ["x", "y"]).
+    """
+    if isinstance(values.dtype, pd.CategoricalDtype):
+        codes = values.cat.codes.to_numpy().astype(np.int64)
+        names = [str(name) for name in values.cat.categories]
+    else:
+        codes, uniques = pd.factorize(values.astype(str))
+        codes, names = codes.astype(np.int64), [str(name) for name in uniques]
+    missing = codes < 0
+    if missing.any():
+        codes[missing] = len(names)
+        names.append("nan")
+    return codes, names
+
+
+def _label_combinations(
+    rows: pd.DataFrame, columns: list[str]
+) -> tuple[np.ndarray, list[tuple[str, ...]]]:
+    """Which combination of labels each row carries, without text per row.
+
+    Returns (a number per row, the distinct combinations as tuples of text in
+    the order of ``columns``).  The combinations are numbered in the order
+    they first appear in ``rows``.  A batch is mostly one sample's rows, so
+    there are a handful of combinations for a million rows: the text is built
+    for the handful, never per row.
+
+    Example: columns [group, replicate], rows (fat, cageA), (ctl, cageA),
+    (fat, cageA) -> ([0, 1, 0], [("fat", "cageA"), ("ctl", "cageA")]).
+    """
+    per_column = [_label_codes(rows[col]) for col in columns]
+    # The columns' codes packed into ONE number per row (mixed radix), so the
+    # distinct combinations are found with one pass over integers.
+    width = 1
+    for _, names in per_column:
+        width *= max(len(names), 1)
+    if width >= 2**62:
+        raise ValueError(
+            f"cannot number the label combinations of {columns}: "
+            f"{[len(names) for _, names in per_column]} names per column"
+        )
+    packed = np.zeros(len(rows), dtype=np.int64)
+    for codes, names in per_column:
+        packed = packed * max(len(names), 1) + codes
+    number, distinct = pd.factorize(packed)  # numbered by first appearance
+    # One row of each combination (its first), to read the names from.
+    first_row = np.zeros(len(distinct), dtype=np.int64)
+    first_row[number[::-1]] = np.arange(len(number) - 1, -1, -1)
+    combinations = [
+        tuple(names[codes[row]] for codes, names in per_column) for row in first_row
+    ]
+    return number, combinations
+
+
 class CoverageMask:
     """One bit per contig position, per cage and timepoint: "some sample had >= min_cov reads here".
 
@@ -353,22 +418,28 @@ class CoverageMask:
         deep = rows[rows["total_coverage"].astype("int64") >= self.min_cov]
         if deep.empty:
             return
-        unknown = sorted(set(deep["contig"].astype(str)) - set(self.contig_lengths))
+        # Which (group, replicate, timepoint, contig) each deep row belongs
+        # to, as a number; the labels themselves are read once per
+        # combination.  Grouping the rows by four text columns instead took
+        # most of this step's time on a whole-genome batch.
+        number, combinations = _label_combinations(
+            deep, ["group", "replicate", "timepoint", "contig"]
+        )
+        unknown = sorted(
+            {contig for *_, contig in combinations} - set(self.contig_lengths)
+        )
         if unknown:
             raise ValueError(
                 f"cache rows on contig(s) {unknown} that the contig length index "
                 "does not know; the MAG mapping and the cache disagree"
             )
-        for (group, replicate, timepoint, contig), part in deep.groupby(
-            [
-                deep["group"].astype(str),
-                deep["replicate"].astype(str),
-                deep["timepoint"].astype(str),
-                deep["contig"].astype(str),
-            ],
-            sort=False,
-        ):
-            positions = part["position"].to_numpy(dtype="int64")
+        position = deep["position"].to_numpy(dtype="int64")
+        # The rows of one combination as one slice: sort by combination number
+        # (stable, so nothing else moves) and cut where the number changes.
+        order = np.argsort(number, kind="stable")
+        starts = np.searchsorted(number[order], np.arange(len(combinations) + 1))
+        for k, (group, replicate, timepoint, contig) in enumerate(combinations):
+            positions = position[order[starts[k] : starts[k + 1]]]
             length = self.contig_lengths[contig]
             if positions.size and (positions.max() >= length or positions.min() < 0):
                 raise ValueError(
@@ -499,14 +570,10 @@ def _cohort_cutoff(
 
 
 # The presence verdict of one (site, sample) row for one letter, as ONE BYTE.
-# The words are baseline_presence's (``assess_rows``); the numbers exist only
-# so that a row costs one byte per letter instead of a Python string.
-_STATUS_CODE = {
-    EVIDENCE_NOT_COVERED: 0,
-    EVIDENCE_ABSENT: 1,
-    EVIDENCE_BELOW_DETECTION: 2,
-    EVIDENCE_PRESENT: 3,
-}
+# Words and numbers are baseline_presence's (``EVIDENCE_CODE_WORDS``, the code
+# ``assess_counts`` returns): 0 not covered, 1 absent, 2 below detection,
+# 3 present.  A row costs one byte per letter instead of a Python string.
+_STATUS_CODE = {word: code for code, word in enumerate(EVIDENCE_CODE_WORDS)}
 _NOT_COVERED = _STATUS_CODE[EVIDENCE_NOT_COVERED]
 _BELOW_DETECTION = _STATUS_CODE[EVIDENCE_BELOW_DETECTION]
 _PRESENT = _STATUS_CODE[EVIDENCE_PRESENT]
@@ -559,13 +626,46 @@ class SiteEvidence:
         return int(len(self.sample))
 
 
+def _slots_in_arrival_order(site: np.ndarray, next_free: np.ndarray) -> np.ndarray:
+    """Where each row of ONE stored piece goes in the final, site-sorted arrays.
+
+    ``site`` holds the piece's site number per row (not empty); ``next_free``
+    holds, per site, the next unfilled slot of that site's stretch of the
+    final arrays.  Rows of the same site take consecutive slots in the order
+    they stand in the piece, and ``next_free`` is moved past them IN PLACE,
+    so pieces handed over in arrival order end up, within every site, in
+    arrival order (what one stable sort of all rows would give).
+
+    Example: site 0 owns slots 0-2 and site 1 slots 3-5, nothing placed yet
+    (``next_free`` [0, 3]).  A piece with sites [1, 0, 1] gets slots
+    [3, 0, 4] and leaves ``next_free`` at [1, 5]; the next piece, sites
+    [0, 0], gets [1, 2].
+    """
+    # The piece's rows grouped by site, rows of one site kept in piece order.
+    order = np.argsort(site, kind="stable")
+    by_site = site[order]
+    # Where each site's run of rows starts in that grouped order, which site
+    # it is and how many rows it has.
+    first = np.flatnonzero(np.r_[True, by_site[1:] != by_site[:-1]])
+    run_site = by_site[first]
+    run_length = np.diff(np.r_[first, len(by_site)])
+    # Row number j (in grouped order) of a run that starts at `first` goes to
+    # its site's next free slot + (j - first).
+    slot = np.empty(len(site), dtype=np.int64)
+    slot[order] = np.repeat(next_free[run_site] - first, run_length) + np.arange(
+        len(by_site)
+    )
+    next_free[run_site] += run_length  # a site occurs once among the runs
+    return slot
+
+
 class SiteEvidenceGatherer:
     """Boils cache rows down to a ``SiteEvidence``, one batch at a time.
 
     Made for one MAG from its candidate rises (``cage_rises``): their
     (contig, position) pairs are the candidate sites, their ``allele`` values
     the letters a verdict is needed for.  ``model``, ``min_freq``, ``min_cov``
-    are the presence rule (``baseline_presence.assess_rows``), applied per
+    are the presence rule (``baseline_presence.assess_counts``), applied per
     batch in ``add``.  The rule judges each row on its own reads, so judging
     batch by batch gives the same verdicts as judging all rows at once
     (pinned by ``TestGatherSiteEvidence``).
@@ -603,6 +703,9 @@ class SiteEvidenceGatherer:
                 {"contig": contig, "position": position}
             ).drop_duplicates()
             self.sites = pd.MultiIndex.from_frame(site_frame)
+            # Row k of site_frame is site number k: the lookup add() uses to
+            # file a cache row under its site by integer comparison.
+            self._site_lookup = SiteMatcher(site_frame)
             # Per rise: its site number, its cage and its letter.  Read only by
             # sites_needing_a_baseline.
             self._rise_site = self.sites.get_indexer(
@@ -629,20 +732,25 @@ class SiteEvidenceGatherer:
 
         ``batch`` (``iter_cache_views`` / ``iter_cache_batches``) has ``contig,
         position, sample_id, subjectID, replicate, group, timepoint, A, C, G,
-        T``.  Rows at a site that is not a candidate are ignored.  Raises
+        T``; the label columns may be text or categories (the reader's
+        ``labels="category"`` form, which costs nothing per row), with the
+        same result.  Rows at a site that is not a candidate are ignored.
+        Samples are numbered in the order they first appear.  Raises
         ValueError when one sample id comes with two different sets of labels
-        (the cache contradicts itself), or when the presence rule returns a
-        verdict word this module does not know.
+        (the cache contradicts itself).
+
+        Example: a batch with m1_post's rows at candidate sites 2000 and 2100
+        and at 2150 (not a candidate) -> two rows kept; m1_post gets the next
+        free sample number and its labels are stored once.
         """
         if self._finished:
             raise RuntimeError("add() after finish(): this gatherer is spent")
         if batch.empty or not len(self.sites):
             return
-        # Which candidate site each row sits at (-1 = not a candidate site).
-        site_number = self.sites.get_indexer(
-            pd.MultiIndex.from_arrays(
-                [batch["contig"].astype(str), batch["position"].astype("int64")]
-            )
+        # Which candidate site each row sits at (-1 = not a candidate site),
+        # by integer lookup: no text is built per row.
+        site_number = self._site_lookup.site_rows(
+            batch["contig"], batch["position"].astype("int64").to_numpy()
         )
         keep = site_number >= 0
         if not keep.any():
@@ -650,15 +758,18 @@ class SiteEvidenceGatherer:
         if not keep.all():
             batch, site_number = batch.loc[keep], site_number[keep]
 
-        # The sample of each row as a number; its labels are stored once.  The
-        # same sample id with other labels would silently move a sample to
-        # another cage, group or timepoint, so it stops the run.
+        # The sample of each row as a number; its labels are stored once.  A
+        # batch holds a handful of samples (mostly one), so the labels are
+        # read per sample, not per row.  The same sample id with other labels
+        # would silently move a sample to another cage, group or timepoint, so
+        # it stops the run.
         number_of, labels_of = self._number_of, self._labels_of
-        labels = batch[_SAMPLE_LABELS].astype(str)
-        for row in labels.drop_duplicates().itertuples(index=False, name=None):
+        in_batch, combinations = _label_combinations(batch, _SAMPLE_LABELS)
+        sample_number = np.empty(len(combinations), dtype=np.int32)
+        for k, row in enumerate(combinations):  # in order of first appearance
             known = number_of.get(row[0])
             if known is None:
-                number_of[row[0]] = len(labels_of)
+                known = number_of[row[0]] = len(labels_of)
                 labels_of.append(row)
             elif labels_of[known] != row:
                 raise ValueError(
@@ -666,34 +777,19 @@ class SiteEvidenceGatherer:
                     f"cache: {dict(zip(_SAMPLE_LABELS, labels_of[known]))} and "
                     f"{dict(zip(_SAMPLE_LABELS, row))}"
                 )
-        self._sample_parts.append(
-            labels["sample_id"].map(number_of).to_numpy(dtype=np.int32)
-        )
+            sample_number[k] = known
+        self._sample_parts.append(sample_number[in_batch])
         self._site_parts.append(site_number.astype(np.int32))
 
         # One verdict per row and letter, from the ONE presence rule the
-        # site-level analysis uses, stored as its one-byte code.
+        # site-level analysis uses (assess_counts), kept as its one-byte code.
+        counts = batch[list(BASES)].to_numpy(dtype=np.int64)
         for letter in self.letters:
-            verdict = assess_rows(
-                batch, letter, self._model, self._min_freq, self._min_cov
+            self._status_parts[letter].append(
+                assess_counts(
+                    counts, letter, self._model, self._min_freq, self._min_cov
+                )["status_code"]
             )
-            codes = verdict["allele_status"].map(_STATUS_CODE)
-            if codes.isna().any():
-                unknown = sorted(set(verdict["allele_status"][codes.isna()]))
-                raise ValueError(
-                    f"the presence rule returned verdict word(s) {unknown} that "
-                    f"the gene-level analysis has no code for ({sorted(_STATUS_CODE)})"
-                )
-            codes = codes.to_numpy(dtype=np.uint8)
-            # "present" is read from the code below; the rule's own flag must agree.
-            if not np.array_equal(
-                codes == _PRESENT, verdict["allele_present"].to_numpy(dtype=bool)
-            ):
-                raise ValueError(
-                    "the presence rule's allele_present flag disagrees with its "
-                    "allele_status word"
-                )
-            self._status_parts[letter].append(codes)
 
     def sites_needing_a_baseline(self, later: str) -> pd.DataFrame:
         """The candidate sites the files NOT yet read must still be searched at.
@@ -778,30 +874,59 @@ class SiteEvidenceGatherer:
         return self.sites[needed].to_frame(index=False)
 
     def finish(self) -> SiteEvidence:
-        """Everything added so far as a ``SiteEvidence``; the gatherer is then spent."""
+        """Everything added so far as a ``SiteEvidence``; the gatherer is then spent.
+
+        The stored rows are filed under their sites: a site's rows become one
+        contiguous slice (``site_start``), in the order they arrived, and the
+        per-row site number is dropped.  A heavy MAG holds more than a
+        billion rows here, so nothing as long as all the rows is built beside
+        the result (one sort of everything needed an 8-byte order number per
+        row and took a worker from 23 GB to 54 GB).  Two passes over the
+        stored pieces instead:
+
+        1. count the rows of every site; the running total is where each
+           site's slice starts;
+        2. drop each piece's rows straight into their final slots
+           (``_slots_in_arrival_order``) and release the piece.
+
+        Example: pieces with sites [1, 0] and [0, 1], samples [5, 6] and
+        [7, 8] -> counts [2, 2], ``site_start`` [0, 2, 4]; piece one goes to
+        slots [2, 0], piece two to [1, 3] -> ``sample`` [6, 7, 5, 8]: site
+        0's rows (6, then 7), then site 1's (5, then 8).
+        """
         if self._finished:
             raise RuntimeError("finish() called twice: this gatherer is spent")
         self._finished = True
         sites, letters = self.sites, self.letters
-        # Sort the rows by site once, so a site's rows are one contiguous slice
-        # (site_start) and the per-row site number need not be kept.  The parts
-        # are released as they are joined: at this point they are the bulk of
-        # the memory.
-        if self._site_parts:
-            site = np.concatenate(self._site_parts)
-            self._site_parts.clear()
-            order = np.argsort(site, kind="stable")
-            site_start = np.searchsorted(site[order], np.arange(len(sites) + 1))
-            del site
-            sample = np.concatenate(self._sample_parts)[order]
-            self._sample_parts.clear()
-            status = {}
+        site_parts, sample_parts = self._site_parts, self._sample_parts
+        status_parts = self._status_parts
+
+        # Pass 1: rows per site, counted into site_start[1:], then summed up
+        # in place: site_start[k] = rows of all sites before site k.
+        site_start = np.zeros(len(sites) + 1, dtype=np.int64)
+        per_site = site_start[1:]  # a view: no second array
+        for part in site_parts:
+            np.add.at(per_site, part, 1)
+        np.cumsum(per_site, out=per_site)
+        n_rows = int(site_start[-1])
+
+        # Pass 2: the final arrays, filled piece by piece in arrival order.
+        # Each piece is released as soon as it is placed, so the stored rows
+        # shrink while the result fills up.
+        sample = np.empty(n_rows, dtype=np.int32)
+        status = {letter: np.empty(n_rows, dtype=np.uint8) for letter in letters}
+        next_free = site_start[:-1].copy()  # per site: its next unfilled slot
+        for k in range(len(site_parts)):
+            slot = _slots_in_arrival_order(site_parts[k], next_free)
+            site_parts[k] = None
+            sample[slot] = sample_parts[k]
+            sample_parts[k] = None
             for letter in letters:
-                status[letter] = np.concatenate(self._status_parts.pop(letter))[order]
-        else:
-            site_start = np.zeros(len(sites) + 1, dtype=np.int64)
-            sample = np.empty(0, dtype=np.int32)
-            status = {letter: np.empty(0, dtype=np.uint8) for letter in letters}
+                status[letter][slot] = status_parts[letter][k]
+                status_parts[letter][k] = None
+        site_parts.clear()
+        sample_parts.clear()
+        status_parts.clear()
 
         labels_of = self._labels_of
 
@@ -846,7 +971,7 @@ def classify_cage_rises(
     already in it.  The evidence may lack the rows a verdict never reads (see
     ``SiteEvidenceGatherer.sites_needing_a_baseline``).
 
-    1. **presence verdicts** (``baseline_presence.assess_rows``, applied by
+    1. **presence verdicts** (``baseline_presence.assess_counts``, applied by
        ``SiteEvidenceGatherer.add``): per sample, ``present`` /
        ``below_detection`` / ``absent`` / ``not_covered`` for the rising
        letter, with the bar (the null model), ``min_freq`` and ``min_cov``;
@@ -1405,9 +1530,12 @@ def _count_one_mag(job: dict) -> tuple[str, pd.DataFrame, pd.DataFrame, dict]:
     # Readable bases: one bit per position per cage and timepoint, from the
     # paired mice only (decision 7), at the comparison's two timepoints.
     mask = CoverageMask(job["contig_lengths"], job["min_cov"])
+    # Both readings ask for the labels in compact form (names once, a small
+    # number per row): every row of the genome goes through them.
     coverage_reading = {
         "sample_ids": job["paired_sample_ids"],
         "columns": ["total_coverage", "group", "replicate"],
+        "labels": "category",
     }
     # The candidates' rows for every loaded sample: each batch is boiled down
     # to a few bytes per row and dropped, so a MAG with a hundred million
@@ -1433,6 +1561,7 @@ def _count_one_mag(job: dict) -> tuple[str, pd.DataFrame, pd.DataFrame, dict]:
                 # the four read counts (the presence rule sums them itself)
                 # and the three labels the cache carries per sample
                 "columns": ["A", "C", "G", "T", "subjectID", "replicate", "group"],
+                "labels": "category",
             }
         # One pass serves both readings; a file with no site left to search is
         # opened (it must exist) but its rows are not read.

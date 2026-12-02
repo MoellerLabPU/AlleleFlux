@@ -80,7 +80,8 @@ class SiteMatcher:
     Example: wanted (c1, 5) and (c2, 7) -> lowest position 5, span 3, keys
     {0 * 3 + 0, 1 * 3 + 2} = {0, 5}.  Batch rows (c1, 5), (c2, 5), (c9, 7),
     (c2, 7) -> c9 is not a wanted contig; the others give 0, 3, 5 ->
-    [True, False, False, True].
+    ``mask`` [True, False, False, True]; ``site_rows`` [0, -1, -1, 1] (the
+    row of each wanted site in ``sites``).
     """
 
     def __init__(self, sites: pd.DataFrame):
@@ -98,10 +99,54 @@ class SiteMatcher:
                 f"contigs x a position range of {self._span}"
             )
         # Sorted and without duplicates: looked up with a binary search.
-        self._keys = np.unique(
-            number.astype(np.int64) * self._span + (position - self._lowest)
+        # _first_row[k] = the first row of ``sites`` that holds key k, so a
+        # match can also say WHICH wanted site it is (site_rows).
+        self._keys, first_row = np.unique(
+            number.astype(np.int64) * self._span + (position - self._lowest),
+            return_index=True,
         )
+        self._first_row = first_row.astype(np.int64)
         self.n_sites = int(len(self._keys))
+
+    def _contig_numbers(self, words, codes: np.ndarray) -> np.ndarray:
+        """Per row the wanted-contig number (-1 = not a wanted contig).
+
+        ``words`` is the batch's short codebook (the contigs of one genome),
+        ``codes`` point into it, a negative code meaning "no contig".  Each
+        word is translated once, never once per row.
+        """
+        number_of_word = np.array(
+            [
+                -1 if word is None else self._number_of.get(str(word), -1)
+                for word in words
+            ]
+            + [-1],  # the slot a row without a contig is pointed at
+            dtype=np.int64,
+        )
+        codes = np.asarray(codes).astype(np.int64, copy=True)
+        codes[codes < 0] = len(number_of_word) - 1
+        return number_of_word[codes]
+
+    def _find(self, row_contig: np.ndarray, position: np.ndarray) -> np.ndarray:
+        """Per row the place of its site among the sorted keys, or -1."""
+        at_key = np.full(len(position), -1, dtype=np.int64)
+        if len(position) == 0 or self.n_sites == 0:
+            return at_key
+        # Only rows on a wanted contig and inside the wanted position range can
+        # match; the packed number is built for those rows only.
+        candidate = (
+            (row_contig >= 0)
+            & (position >= self._lowest)
+            & (position < self._lowest + self._span)
+        )
+        if candidate.any():
+            keys = row_contig[candidate] * self._span + (
+                position[candidate] - self._lowest
+            )
+            at = np.searchsorted(self._keys, keys)
+            at[at == len(self._keys)] = 0  # past the end: compare with any key
+            at_key[candidate] = np.where(self._keys[at] == keys, at, -1)
+        return at_key
 
     def mask(self, batch: pa.RecordBatch) -> np.ndarray:
         """One bool per batch row: True where (contig, position) is a wanted site.
@@ -116,51 +161,50 @@ class SiteMatcher:
                 f"{position_column.null_count} cache row(s) without a position; "
                 "the cache writer never leaves a position blank"
             )
-        found = np.zeros(batch.num_rows, dtype=bool)
         if batch.num_rows == 0 or self.n_sites == 0:
-            return found
+            return np.zeros(batch.num_rows, dtype=bool)
         contig = batch.column("contig")
         if not pa.types.is_dictionary(contig.type):
             contig = pc.dictionary_encode(contig)  # text -> codes, once per batch
-        # The codebook is short (the contigs of one genome): translate each of
-        # its words to the wanted-contig number (-1 = not a wanted contig).
-        number_of_word = np.array(
-            [
-                -1 if word is None else self._number_of.get(str(word), -1)
-                for word in contig.dictionary.to_pylist()
-            ]
-            + [-1],  # the slot a row without a contig is pointed at below
-            dtype=np.int64,
-        )
         codes = contig.indices
         if codes.null_count:
-            blank = ~codes.is_valid().to_numpy(zero_copy_only=False)
-            codes = codes.fill_null(0).to_numpy(zero_copy_only=False).astype(np.int64)
-            codes[blank] = len(number_of_word) - 1
-        else:
-            codes = codes.to_numpy(zero_copy_only=False)
-        row_contig = number_of_word[codes]
+            # a row without a contig: pointed at "no contig" (a negative code)
+            codes = codes.fill_null(-1)
+        row_contig = self._contig_numbers(
+            contig.dictionary.to_pylist(), codes.to_numpy(zero_copy_only=False)
+        )
         position = position_column.to_numpy(zero_copy_only=False).astype(
             np.int64, copy=False
         )
-        # Only rows on a wanted contig and inside the wanted position range can
-        # match; the packed number is built for those rows only.
-        candidate = (
-            (row_contig >= 0)
-            & (position >= self._lowest)
-            & (position < self._lowest + self._span)
+        return self._find(row_contig, position) >= 0
+
+    def site_rows(self, contig, position) -> np.ndarray:
+        """Per row the row number of its site in ``sites``, or -1 (int64).
+
+        For rows already in pandas (a frame ``iter_cache_views`` handed out):
+        ``contig`` is a Series or array, as categories (codes plus a short
+        list of names, the ``labels="category"`` form) or as text;
+        ``position`` holds whole numbers.  A site listed more than once in
+        ``sites`` answers with its first row.
+
+        Example: sites [(c2, 7), (c1, 5)], rows (c1, 5), (c1, 6), (c2, 7) ->
+        [1, -1, 0].
+        """
+        contig = pd.Series(contig)
+        if not isinstance(contig.dtype, pd.CategoricalDtype):
+            contig = contig.astype("category")  # text -> codes, once per batch
+        row_contig = self._contig_numbers(
+            list(contig.cat.categories), contig.cat.codes.to_numpy()
         )
-        if candidate.any():
-            keys = row_contig[candidate] * self._span + (
-                position[candidate] - self._lowest
-            )
-            at = np.searchsorted(self._keys, keys)
-            at[at == len(self._keys)] = 0  # past the end: compare with any key
-            found[candidate] = self._keys[at] == keys
-        return found
+        position = np.asarray(position).astype(np.int64, copy=False)
+        at_key = self._find(row_contig, position)
+        rows = np.full(len(at_key), -1, dtype=np.int64)
+        rows[at_key >= 0] = self._first_row[at_key[at_key >= 0]]
+        return rows
 
 
-_VIEW_KEYS = {"sites", "sample_ids", "columns"}
+_VIEW_KEYS = {"sites", "sample_ids", "columns", "labels"}
+_LABEL_FORMS = ("text", "category")
 
 
 def iter_cache_views(cache_dir, mag_id, timepoint, views):
@@ -168,17 +212,25 @@ def iter_cache_views(cache_dir, mag_id, timepoint, views):
 
     Parameters
     ----------
-    views : ``{name: {"sites": ..., "sample_ids": ..., "columns": ...}}``; each
-        entry is one reading, its three (optional) filters meaning what they
-        mean in ``load_cache_sites``: ``sites`` = frame with contig and
-        position (None = every position), ``sample_ids`` (None = every
-        sample), ``columns`` = extra columns besides contig, position,
-        sample_id (None = every column).
+    views : ``{name: {"sites": ..., "sample_ids": ..., "columns": ...,
+        "labels": ...}}``; each entry is one reading.  Its three (optional)
+        filters mean what they mean in ``load_cache_sites``: ``sites`` = frame
+        with contig and position (None = every position), ``sample_ids``
+        (None = every sample), ``columns`` = extra columns besides contig,
+        position, sample_id (None = every column).  ``labels`` is the form of
+        the label columns (contig, sample_id, group, subjectID, replicate,
+        ref_base, timepoint) in the frames: ``"text"`` (the default) = one
+        ``str`` per row; ``"category"`` = pandas categories, a short list of
+        names plus one small number per row, as the file stores them.  A
+        batch is mostly one sample's rows, so text repeats the same few words
+        a million times: a caller that reads every row of a large genome asks
+        for ``"category"`` (it took half the reader's time otherwise).
 
     Yields one dict per batch, ``{name: frame}``, holding only the readings
     with at least one matching row in that batch (a batch nobody matches is
     skipped).  Frames are what ``iter_cache_batches`` yields: labels as
-    ``str``, a ``timepoint`` column, columns in the file's order.
+    ``str`` unless asked otherwise, a ``timepoint`` column, columns in the
+    file's order.
 
     The file is decoded once, with the union of the readings' columns.  A
     reading whose ``sites`` is an EMPTY frame can never match; when no reading
@@ -207,6 +259,12 @@ def iter_cache_views(cache_dir, mag_id, timepoint, views):
         sites, sample_ids, columns = (
             view.get(k) for k in ("sites", "sample_ids", "columns")
         )
+        label_form = view.get("labels", "text")
+        if label_form not in _LABEL_FORMS:
+            raise ValueError(
+                f"reading {name!r}: labels={label_form!r}; expected one of "
+                f"{list(_LABEL_FORMS)}"
+            )
         matcher = None if sites is None else SiteMatcher(sites)
         if matcher is not None and matcher.n_sites == 0:
             continue  # no wanted site: this reading cannot match any row
@@ -216,7 +274,7 @@ def iter_cache_views(cache_dir, mag_id, timepoint, views):
             else pa.array([str(s) for s in set(sample_ids)], type=pa.string())
         )
         wanted_columns = None if columns is None else set(KEYS) | set(columns)
-        plans[name] = (matcher, keep_samples, wanted_columns)
+        plans[name] = (matcher, keep_samples, wanted_columns, label_form)
         if wanted_columns is None:
             read_columns = None  # some reading wants every column
         elif read_columns is not None:
@@ -225,7 +283,7 @@ def iter_cache_views(cache_dir, mag_id, timepoint, views):
         return
     for batch in reader.iter_batches(batch_size=BATCH_ROWS, columns=read_columns):
         got = {}
-        for name, (matcher, keep_samples, wanted_columns) in plans.items():
+        for name, (matcher, keep_samples, wanted_columns, label_form) in plans.items():
             mask = np.ones(batch.num_rows, dtype=bool)
             if matcher is not None:
                 mask &= matcher.mask(batch)
@@ -246,10 +304,22 @@ def iter_cache_views(cache_dir, mag_id, timepoint, views):
             # Filter in arrow BEFORE converting: only the survivors become pandas.
             df = part.filter(pa.array(mask)).to_pandas()
             for col in STR_COLUMNS + ("contig",):
-                # category -> plain str (contig arrives as codes, see _open)
-                if col in df.columns and isinstance(df[col].dtype, pd.CategoricalDtype):
+                if col not in df.columns:
+                    continue
+                is_category = isinstance(df[col].dtype, pd.CategoricalDtype)
+                if label_form == "text" and is_category:
+                    # category -> plain str (contig arrives as codes, see _open)
                     df[col] = df[col].astype(str)
-            df["timepoint"] = timepoint
+                elif label_form == "category" and not is_category:
+                    # a file that stores this label as plain text
+                    df[col] = df[col].astype("category")
+            if label_form == "text":
+                df["timepoint"] = timepoint
+            else:
+                # one name, every row pointing at it
+                df["timepoint"] = pd.Categorical.from_codes(
+                    np.zeros(len(df), dtype=np.int8), categories=[timepoint]
+                )
             got[name] = df
         if got:
             yield got

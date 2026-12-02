@@ -1292,22 +1292,40 @@ VERDICT_COLUMNS = [
 ]
 
 
-def assess_rows(
-    rows: pd.DataFrame, allele: str, model, min_freq: float, min_cov: int
-) -> pd.DataFrame:
-    """The presence rule on cache rows: one row per (sample, site), columns A, C, G, T.
+# The four verdict words in the order of their one-byte code: code k (what
+# ``assess_counts`` returns as ``status_code``) means EVIDENCE_CODE_WORDS[k].
+# The order is a contract: the gene-level de novo count stores the code, one
+# byte per (site, sample, letter).
+EVIDENCE_CODE_WORDS = (
+    EVIDENCE_NOT_COVERED,
+    EVIDENCE_ABSENT,
+    EVIDENCE_BELOW_DETECTION,
+    EVIDENCE_PRESENT,
+)
 
-    The same arithmetic as ``assess_allele`` (which works on one sample's dense
-    contig array), applied to a flat frame so one call covers every sample of a
-    MAG: ``min_cov`` reads before any verdict, then the null-model bar
-    ``model[coverage]`` AND ``min_freq`` of the reads for "present"; zero reads
-    of the allele at a covered position is "absent", anything in between is
-    "below_detection".  Returns ``VERDICT_COLUMNS`` indexed like ``rows``.
 
-    Example (bar 3 at 30x, min_cov 5): rows [25,0,5,0] G -> 5 reads, present;
-    [29,0,1,0] -> below_detection; [30,0,0,0] -> absent; [2,0,0,0] -> not_covered.
+def assess_counts(
+    counts: np.ndarray, allele: str, model, min_freq: float, min_cov: int
+) -> dict[str, np.ndarray]:
+    """The presence rule on plain read counts: one verdict per row, as arrays.
+
+    ``counts`` has one row per (sample, site) and the four letters' reads in
+    ``BASES`` order (A, C, G, T).  The same arithmetic as ``assess_allele``
+    (which works on one sample's dense contig array): ``min_cov`` reads before
+    any verdict, then the null-model bar ``model[coverage]`` AND ``min_freq``
+    of the reads for "present"; zero reads of the allele at a covered position
+    is "absent", anything in between is "below_detection".
+
+    Returns the ``VERDICT_COLUMNS`` as arrays, with the verdict word replaced
+    by ``status_code`` (uint8; ``EVIDENCE_CODE_WORDS[code]`` is the word).  A
+    caller with hundreds of millions of rows keeps the code; ``assess_rows``
+    spells the words.
+
+    Example (bar 3 at 30x, min_cov 5): counts [25,0,5,0] G -> 5 reads, code of
+    "present"; [29,0,1,0] -> "below_detection"; [30,0,0,0] -> "absent";
+    [2,0,0,0] -> "not_covered".
     """
-    counts = rows[list(BASES)].to_numpy(dtype=np.int64)
+    counts = np.asarray(counts, dtype=np.int64)
     coverage = counts.sum(axis=1)
     reads = counts[:, BASES.index(allele)]
     covered = coverage >= min_cov
@@ -1316,19 +1334,49 @@ def assess_rows(
         reads, coverage, out=np.full(len(reads), np.nan), where=coverage > 0
     )
     present = covered & (reads >= threshold) & (freq >= min_freq)
-    status = np.select(
+    code = np.select(
         [~covered, present, reads == 0],
-        [EVIDENCE_NOT_COVERED, EVIDENCE_PRESENT, EVIDENCE_ABSENT],
-        default=EVIDENCE_BELOW_DETECTION,
-    ).astype(object)
+        [
+            EVIDENCE_CODE_WORDS.index(EVIDENCE_NOT_COVERED),
+            EVIDENCE_CODE_WORDS.index(EVIDENCE_PRESENT),
+            EVIDENCE_CODE_WORDS.index(EVIDENCE_ABSENT),
+        ],
+        default=EVIDENCE_CODE_WORDS.index(EVIDENCE_BELOW_DETECTION),
+    ).astype(np.uint8)
+    return {
+        "allele_reads": reads,
+        "total_reads": coverage,
+        "detection_threshold_reads": threshold,
+        "allele_frequency": np.where(covered, freq, np.nan),
+        "status_code": code,
+        "allele_present": present,
+    }
+
+
+def assess_rows(
+    rows: pd.DataFrame, allele: str, model, min_freq: float, min_cov: int
+) -> pd.DataFrame:
+    """The presence rule on cache rows: one row per (sample, site), columns A, C, G, T.
+
+    ``assess_counts`` (the rule itself) applied to a flat frame so one call
+    covers every sample of a MAG, with the verdict spelled as its word
+    (``allele_status``).  Returns ``VERDICT_COLUMNS`` indexed like ``rows``.
+
+    Example (bar 3 at 30x, min_cov 5): rows [25,0,5,0] G -> 5 reads, present;
+    [29,0,1,0] -> below_detection; [30,0,0,0] -> absent; [2,0,0,0] -> not_covered.
+    """
+    got = assess_counts(
+        rows[list(BASES)].to_numpy(dtype=np.int64), allele, model, min_freq, min_cov
+    )
+    words = np.array(EVIDENCE_CODE_WORDS, dtype=object)
     return pd.DataFrame(
         {
-            "allele_reads": reads,
-            "total_reads": coverage,
-            "detection_threshold_reads": threshold,
-            "allele_frequency": np.where(covered, freq, np.nan),
-            "allele_status": status,
-            "allele_present": present,
+            "allele_reads": got["allele_reads"],
+            "total_reads": got["total_reads"],
+            "detection_threshold_reads": got["detection_threshold_reads"],
+            "allele_frequency": got["allele_frequency"],
+            "allele_status": words[got["status_code"]],
+            "allele_present": got["allele_present"],
         },
         index=rows.index,
     )

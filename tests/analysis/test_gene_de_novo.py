@@ -2555,3 +2555,327 @@ class TestLaterTimepointFirst:
         assert _origin_at(out, 700) == "not_present_later"
         assert _origin_at(out, 150) == "standing_variation"  # the witness at mid
         assert _origin_at(out, 250) == "de_novo"
+
+
+# --------------------------------------------------------------------------
+# Labels in compact form.  The cache reader can hand out the label columns as
+# categories (a short list of names plus one small number per row) instead of
+# text per row; the two consumers of a gene-level job must give the same
+# answer for both forms.
+# --------------------------------------------------------------------------
+
+_LABEL_COLUMNS = ("contig", "sample_id", "subjectID", "replicate", "group", "timepoint")
+
+
+def _as_categories(frame):
+    """``frame`` with its label columns as categories, the way a reading with
+    ``labels="category"`` hands them out.  The list of names is sorted (so not
+    in order of appearance) and holds one name no row uses."""
+    out = frame.copy()
+    for col in _LABEL_COLUMNS:
+        if col in out.columns:
+            text = out[col].astype(str)
+            out[col] = pd.Categorical(text, categories=sorted(set(text)) + ["~unused"])
+    return out
+
+
+def _same_evidence(a, b):
+    assert a.sites.equals(b.sites)
+    np.testing.assert_array_equal(a.site_start, b.site_start)
+    np.testing.assert_array_equal(a.sample, b.sample)
+    assert sorted(a.status) == sorted(b.status)
+    for letter in a.status:
+        np.testing.assert_array_equal(a.status[letter], b.status[letter])
+    for per_sample in ("sample_ids", "subject", "replicate", "group", "timepoint"):
+        assert getattr(a, per_sample).tolist() == getattr(b, per_sample).tolist()
+
+
+class TestCompactLabels:
+    def _pieces(self, size=37):
+        """Random reads at 40 candidate sites, shuffled and cut into pieces of
+        ``size`` rows, so one piece holds several samples and both timepoints."""
+        rises, rows = TestGatherSiteEvidence()._grid()
+        shuffled = rows.sample(frac=1, random_state=11).reset_index(drop=True)
+        return rises, [
+            shuffled.iloc[i : i + size] for i in range(0, len(shuffled), size)
+        ]
+
+    def test_category_labels_store_the_same_evidence_as_text(self):
+        rises, pieces = self._pieces()
+        knobs = dict(model=MODEL, min_freq=0.05, min_cov=5)
+        text = gather_site_evidence(pieces, rises, **knobs)
+        compact = gather_site_evidence(
+            [_as_categories(p) for p in pieces], rises, **knobs
+        )
+        _same_evidence(text, compact)
+        assert text.n_rows == sum(len(p) for p in pieces) > 300
+        assert {int(c) for codes in text.status.values() for c in codes} == {0, 1, 2, 3}
+
+    @pytest.mark.parametrize("compact", [False, True])
+    def test_samples_are_numbered_in_order_of_first_appearance(self, compact):
+        rises, pieces = self._pieces()
+        seen = list(dict.fromkeys(pd.concat(pieces)["sample_id"]))
+        if compact:
+            pieces = [_as_categories(p) for p in pieces]
+        got = gather_site_evidence(pieces, rises, model=MODEL, min_freq=0.05, min_cov=5)
+        assert got.sample_ids.tolist() == seen
+        assert len(seen) == 2 * len(MICE)  # every mouse at pre and at post
+
+    @pytest.mark.parametrize("compact", [False, True])
+    def test_one_sample_with_two_sets_of_labels_stops_the_run(self, compact):
+        """m1_post arrives as a cage A sample and, in a later batch, as a cage
+        B sample: the cache contradicts itself."""
+        first = _rows({("m1", "post", 2000): (40, 0, 0, 0)})
+        second = first.assign(replicate="cageB")
+        if compact:
+            first, second = _as_categories(first), _as_categories(second)
+        gatherer = SiteEvidenceGatherer(
+            pd.DataFrame([_rise("cageA", "fat", 2000)]),
+            model=MODEL,
+            min_freq=0.05,
+            min_cov=5,
+        )
+        gatherer.add(first)
+        with pytest.raises(ValueError, match="two different sets of labels"):
+            gatherer.add(second)
+
+    def test_category_labels_set_the_same_readable_bits_as_text(self):
+        rng = np.random.default_rng(4)
+        lengths = {"c1": 50, "c2": 30}
+        text, compact = (CoverageMask(lengths, min_cov=5) for _ in range(2))
+        cages = [("fat", "cageA"), ("fat", "cageB"), ("ctl", "cageA")]
+        for _ in range(4):  # four batches, each with several cages and contigs
+            n = 300
+            cage = rng.integers(0, len(cages), size=n)
+            contig = rng.choice(list(lengths), size=n)
+            batch = pd.DataFrame(
+                {
+                    "sample_id": "s",  # not consulted
+                    "group": [cages[k][0] for k in cage],
+                    "replicate": [cages[k][1] for k in cage],
+                    "timepoint": rng.choice(["pre", "post"], size=n),
+                    "contig": contig,
+                    "position": [int(rng.integers(0, lengths[c])) for c in contig],
+                    "total_coverage": rng.integers(0, 11, size=n),
+                }
+            )
+            text.add(batch)
+            compact.add(_as_categories(batch))
+        assert text.cages() == compact.cages() == sorted(cages)
+        readable_text, readable_compact = (
+            m.readable("pre", "post") for m in (text, compact)
+        )
+        n_readable = 0
+        for cage in cages:
+            for contig in lengths:
+                np.testing.assert_array_equal(
+                    readable_text[cage][contig], readable_compact[cage][contig]
+                )
+                n_readable += int(readable_text[cage][contig].sum())
+        assert n_readable > 20  # not an all-False comparison
+
+    def test_the_coverage_errors_do_not_depend_on_the_label_form(self):
+        mask = CoverageMask({"c1": 4}, min_cov=5)
+        with pytest.raises(ValueError, match="c1"):
+            mask.add(_as_categories(_cache([("m1_pre", "cageA", "pre", "c1", 4, 6)])))
+        with pytest.raises(ValueError, match="c9"):
+            mask.add(_as_categories(_cache([("m1_pre", "cageA", "pre", "c9", 0, 6)])))
+        # a contig name that is only in the list of names, on no row, is fine
+        mask.add(_as_categories(_cache([("m1_pre", "cageA", "pre", "c1", 0, 6)])))
+
+
+# --------------------------------------------------------------------------
+# finish(): every stored row is filed under its site.  The rows of a heavy
+# genome (more than a billion) were joined and sorted in one go, with an
+# 8-byte order number per row beside them: the highest point of the whole
+# job (one worker went from 23 GB to 54 GB there).  They are now placed
+# piece by piece.  What must not change: rows grouped by site, and within a
+# site in the order they arrived.
+# --------------------------------------------------------------------------
+
+
+def _sample_rows(sample, positions, a, t, g):
+    """One sample's cache rows at ``positions``: reads of A, T and G per row."""
+    cage = f"cage{sample % 3}"
+    return pd.DataFrame(
+        {
+            "contig": "c1",
+            "position": positions,
+            "sample_id": f"s{sample}",
+            "subjectID": f"mouse{sample}",
+            "replicate": cage,
+            "group": "fat",
+            "timepoint": "post",
+            "A": a,
+            "C": 0,
+            "G": g,
+            "T": t,
+            "total_coverage": np.asarray(a) + np.asarray(t) + np.asarray(g),
+        }
+    )
+
+
+class TestFinishPlacesRows:
+    # reads (A, T, G) of the four plain cases -> the verdict codes of T and G
+    # (0 not covered, 1 absent, 3 present; min_cov is 5)
+    _CASES = [
+        ((2, 0, 0), {"T": 0, "G": 0}),  # 2 reads: below the coverage knob
+        ((40, 0, 0), {"T": 1, "G": 1}),  # 40 A: covered, neither letter
+        ((20, 20, 0), {"T": 3, "G": 1}),  # half T
+        ((20, 0, 20), {"T": 1, "G": 3}),  # half G
+    ]
+
+    def _gatherer(self, positions):
+        """T and G rose at every position (one cage; only the sites and the
+        letters matter to ``add`` and ``finish``)."""
+        rises = pd.DataFrame(
+            [
+                _rise("cage0", "fat", int(p), letter)
+                for p in positions
+                for letter in "TG"
+            ]
+        )
+        return SiteEvidenceGatherer(rises, model=MODEL, min_freq=0.05, min_cov=5)
+
+    def test_rows_are_grouped_by_site_in_the_order_they_arrived(self):
+        """12 samples x 30 sites, one of the four plain cases per row, cut into
+        shuffled pieces of 17 rows (so one piece holds several samples, the
+        same site more than once, and its sites in no order).  Site 1005 is a
+        candidate with no row at all.  Expected, built from the pieces alone:
+        per site, its (sample, T verdict, G verdict) rows in arrival order."""
+        rng = np.random.default_rng(7)
+        positions = np.arange(1000, 1030)
+        frames = []
+        for sample in range(12):
+            case = rng.integers(0, len(self._CASES), size=len(positions))
+            reads = np.array([self._CASES[k][0] for k in case])
+            rows = _sample_rows(
+                sample, positions, reads[:, 0], reads[:, 1], reads[:, 2]
+            )
+            rows["case"] = case
+            frames.append(rows[rows["position"] != 1005])
+        rows = pd.concat(frames).sample(frac=1, random_state=3).reset_index(drop=True)
+        pieces = [rows.iloc[i : i + 17] for i in range(0, len(rows), 17)]
+        assert max(p["position"].duplicated().sum() for p in pieces) > 0
+
+        expected = {int(p): [] for p in positions}
+        for piece in pieces:
+            for position, sample_id, case in zip(
+                piece["position"], piece["sample_id"], piece["case"]
+            ):
+                codes = self._CASES[case][1]
+                expected[int(position)].append((sample_id, codes["T"], codes["G"]))
+
+        gatherer = self._gatherer(positions)
+        for piece in pieces:
+            gatherer.add(piece.drop(columns="case"))
+        evidence = gatherer.finish()
+
+        assert evidence.n_rows == len(rows) == 12 * 29
+        assert evidence.site_start[0] == 0 and evidence.site_start[-1] == len(rows)
+        assert evidence.site_start.dtype == np.int64
+        assert evidence.sample.dtype == np.int32
+        got = {}
+        for k, (_, position) in enumerate(evidence.sites):
+            here = slice(evidence.site_start[k], evidence.site_start[k + 1])
+            got[int(position)] = list(
+                zip(
+                    evidence.sample_ids[evidence.sample[here]].tolist(),
+                    evidence.status["T"][here].tolist(),
+                    evidence.status["G"][here].tolist(),
+                )
+            )
+        assert got == expected
+        assert got[1005] == []  # the candidate nobody has a row at
+        # all four cases really occur, so the verdict columns were not mixed up
+        seen = {(t, g) for site in got.values() for _, t, g in site}
+        assert seen == {(0, 0), (1, 1), (3, 1), (1, 3)}
+
+    def test_candidates_without_a_single_row_give_empty_arrays(self):
+        evidence = self._gatherer([2000, 2100]).finish()
+        assert evidence.n_rows == 0
+        assert evidence.site_start.tolist() == [0, 0, 0]
+        assert evidence.sample.dtype == np.int32
+        assert sorted(evidence.status) == ["G", "T"]
+        assert all(codes.dtype == np.uint8 for codes in evidence.status.values())
+
+    def test_placing_the_rows_takes_no_second_copy_of_them(self):
+        """A heavy genome stores more than a billion rows (12 bytes each with
+        four letters).  Filing them under their sites must not build a list
+        as long as all the rows beside the result: the sort order alone was 8
+        bytes a row, and the step took one worker from 23 GB to 54 GB.
+
+        The ceiling is what the step has to hold, not what any version uses:
+
+        * the result itself: per row a 4-byte sample number and one byte per
+          letter;
+        * per site: how many rows it has and its next free slot (8 bytes
+          each; three such numbers allowed);
+        * working arrays for ONE stored piece: 128 bytes per row of a piece
+          is generous (sixteen 8-byte numbers a row).
+
+        Numbers: 8,000 sites x 100 samples (one piece per sample) = 800,000
+        rows, T only -> result 5 bytes a row = 4.0 MB; sites 0.19 MB; one
+        piece 8,000 x 128 = 1.02 MB; ceiling 5.2 MB.  Joining and sorting all
+        rows needs the site numbers joined (3.2 MB), the order (6.4 MB) and
+        the sorted copy (3.2 MB) at once.
+        """
+        n_sites, n_samples = 8_000, 100
+        positions = np.arange(1000, 1000 + n_sites)
+        rises = pd.DataFrame(
+            {
+                "contig": "c1",
+                "position": positions,
+                "gene_id": "g1",
+                "replicate": "cage0",
+                "group": "fat",
+                "allele": "T",
+                "diff_mean": 0.5,
+                "subjectID_count": 1,
+            }
+        )
+        gatherer = SiteEvidenceGatherer(rises, model=MODEL, min_freq=0.05, min_cov=5)
+        rng = np.random.default_rng(11)
+        # sample s carries T (20 A / 20 T) at the sites where site + s is a
+        # multiple of 10; its rows arrive in a shuffled order of the sites
+        site_index = np.arange(n_sites)
+        for sample in range(n_samples):
+            t_reads = np.where((site_index + sample) % 10 == 0, 20, 0)
+            shuffled = rng.permutation(n_sites)
+            gatherer.add(
+                _sample_rows(
+                    sample,
+                    positions[shuffled],
+                    (40 - t_reads)[shuffled],
+                    t_reads[shuffled],
+                    0,
+                )
+            )
+        n_rows, piece_rows = n_sites * n_samples, n_sites
+        ceiling = n_rows * (4 + 1) + n_sites * 8 * 3 + piece_rows * 128
+
+        # Only what the step itself allocates is counted: tracing starts after
+        # the rows are stored (numpy reports its arrays to tracemalloc).
+        tracemalloc.start()
+        try:
+            before, _ = tracemalloc.get_traced_memory()
+            tracemalloc.reset_peak()
+            evidence = gatherer.finish()
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        added = peak - before
+
+        # the answer itself, on the large input: every site holds the 100
+        # samples in arrival order, with T present exactly where it was put
+        assert evidence.site_start.tolist() == list(range(0, n_rows + 1, n_samples))
+        by_site = evidence.sample.reshape(n_sites, n_samples)
+        assert (by_site == np.arange(n_samples)).all()
+        carried = (site_index[:, None] + np.arange(n_samples)[None, :]) % 10 == 0
+        assert (
+            evidence.status["T"].reshape(n_sites, n_samples) == np.where(carried, 3, 1)
+        ).all()
+        assert added < ceiling, (
+            f"placing the rows added {added / 1e6:.1f} MB for a result of "
+            f"{n_rows * 5 / 1e6:.1f} MB (ceiling {ceiling / 1e6:.2f} MB)"
+        )
