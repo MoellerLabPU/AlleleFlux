@@ -479,17 +479,69 @@ Written by `alleleflux-gene-de-novo` when `use_gene_de_novo` is on (longitudinal
 
 **Cages** (`{mag}_gene_de_novo_cages.tsv`): one row per cage: `n_de_novo_total` (every counted event of the cage, between genes included) and `covered_bp_total` (readable bases of the whole genome). These are the "fair share" numbers of Test A.
 
-**Tests** (`gene_de_novo_tests_{comparison}.tsv`): one row per MAG × gene over every MAG of the comparison. Per group `{g}`: `n_cages_{g}` (entered cages), `n_de_novo_{g}` (their counted events in the gene: the number both tests use), `n_de_novo_strict_{g}` (how many of those events are worded exactly `de_novo`; reported only, no statistic reads it; see [Two words, one count](../usage/gene_de_novo_analysis.md#two-words-one-count-and-a-second-number-beside-it)), `expected_{g}` (the sum over cages of the cage's genome-wide events × the gene's share of the cage's readable genome), `rate_ratio_vs_genome_{g}`, `dispersion_{g}` (quasi-Poisson scale, floored at 1), `p_value_vs_genome_{g}` (Test A: chi-square with 1 df on the dispersion-scaled likelihood-ratio statistic), `q_value_vs_genome_{g}`, `p_value_raw_vs_genome_{g}` and `q_value_raw_vs_genome_{g}` (the same statistic **without** the dispersion discount, chi-square with 1 df: the textbook Poisson test that treats every cage as an independent draw), then the uncorrected diagnostics `df_resid_vs_genome_{g}` (cages used − 1), `lrt_vs_genome_{g}` (the likelihood-ratio statistic before the discount) and the statistic on **both** reference curves, `p_value_chi2_vs_genome_{g}` / `p_value_f_vs_genome_{g}` (discounted statistic on chi-square with 1 df and on F(1, `df_resid_vs_genome_{g}`); the chi-square one is `p_value_vs_genome_{g}`) and `p_value_raw_chi2_vs_genome_{g}` / `p_value_raw_f_vs_genome_{g}` (undiscounted statistic on both curves; the chi-square one is `p_value_raw_vs_genome_{g}`, the F one has no statistical justification and is a diagnostic only), `note_{g}`. Between the groups: `rate_{a}`, `rate_{b}` (pooled events per readable base), `rate_ratio_{a}_vs_{b}`, `dispersion_between`, `df_resid_between` (cages − 2), `lrt_between`, `p_value_between` (Test B: F(1, `df_resid_between`) on the scaled statistic), `q_value_between`, `p_value_raw_between` and `q_value_raw_between` (undiscounted, chi-square with 1 df; reported even with one cage per group, where the discounted test is `no_residual_df`), the same four both-curve diagnostics as above (`p_value_chi2_between` / `p_value_f_between`, `p_value_raw_chi2_between` / `p_value_raw_f_between`; here the F one is `p_value_between`), `note_between`. The F twins are NaN whenever there is no residual df. A gene whose raw p is small but whose discounted p is not is one whose evidence comes from a single cage. Also `gene_length` and `min_covered_fraction` (the smallest covered fraction among the entered cages).
+**Tests** (`gene_de_novo_tests_{comparison}.tsv`): one row per MAG × gene over every MAG of the comparison, 57 columns for a comparison of two groups. Each test reports three p-values, each with its own q-value. **The exact one is the result**; the chi2 and F ones are second opinions that ask whether the cages agree. How to read the three together: [Which p-value to read](../usage/gene_de_novo_analysis.md#which-p-value-to-read).
+
+Leading columns: `mag_id`, `gene_id`, `gene_length`, `min_covered_fraction` (the smallest covered fraction among the entered cages).
+
+Per group `{g}` (18 columns; Test A, the gene against its genome):
+
+| column | meaning |
+|---|---|
+| `n_cages_{g}` | entered cages |
+| `n_de_novo_{g}` | their counted events in the gene: the number both tests use |
+| `n_de_novo_strict_{g}` | how many of those events are worded exactly `de_novo`; reported only, no statistic reads it; see [Two words, one count](../usage/gene_de_novo_analysis.md#two-words-one-count-and-a-second-number-beside-it) |
+| `n_cages_hit_{g}` | entered cages with at least one event in the gene |
+| `max_events_one_cage_{g}` | the largest count in one entered cage; 1 means the events are spread, 2 or more means a cage holds a clump |
+| `events_per_cage_{g}` | the piles themselves: every entered cage that holds at least one of the gene's events, as `name:count`, largest pile first, equal piles by cage name (`cage_7:3, cage_2:1, cage_9:1`); blank when the group has no event in the gene; reported only. The two counts above summarise this list. A cage that leads it in gene after gene of one genome runs hot across that genome |
+| `clump_flag_{g}` | blank, `clump_no_discount` or `clump_discounted` (table below); reported only |
+| `expected_{g}` | the sum over cages of the cage's genome-wide events × the gene's share of the cage's readable genome |
+| `rate_ratio_vs_genome_{g}` | observed events over expected events |
+| `dispersion_{g}` | cage disagreement (quasi-Poisson scale, floored at 1): the number the two second opinions divide the statistic by |
+| `df_resid_vs_genome_{g}` | spare cages: cages used − 1. A cage with no event anywhere in the genome expects 0 in every gene and is not used |
+| `lrt_vs_genome_{g}` | the likelihood-ratio statistic before the discount |
+| `p_value_exact_vs_genome_{g}`, `q_value_exact_vs_genome_{g}` | **the result.** The exact Poisson chance of at least `n_de_novo_{g}` events when `expected_{g}` were due. A gene with no event reads 1 |
+| `p_value_chi2_vs_genome_{g}`, `q_value_chi2_vs_genome_{g}` | second opinion: the discounted statistic on the normal curve |
+| `p_value_f_vs_genome_{g}`, `q_value_f_vs_genome_{g}` | second opinion: the same discounted statistic on the t curve with `df_resid_vs_genome_{g}` spare cages (blank when only one cage is used: no spare cage) |
+| `note_{g}` | why the group's test did not run (table below) |
+
+All three Test A p-values ask one question only, "more events than the gene's share?". A gene with fewer events than its share reads near 1 in each; no column can call a cold gene.
+
+Between the groups `{a}` and `{b}` (15 columns; Test B):
+
+| column | meaning |
+|---|---|
+| `rate_{a}`, `rate_{b}` | pooled events per readable base |
+| `rate_ratio_{a}_vs_{b}` | the first rate over the second (infinite when the second group has no event) |
+| `dispersion_between` | cage disagreement around the two group rates, floored at 1 |
+| `df_resid_between` | spare cages: cages − 2 |
+| `lrt_between` | the likelihood-ratio statistic before the discount |
+| `clump_flag_between` | the flag word for a clump in either group, read with `dispersion_between` |
+| `p_value_best_between` | the smallest exact p-value the gene's total events could give (all of them in one group); it decides whether the gene is in the correction family |
+| `p_value_exact_between`, `q_value_exact_between` | **the result.** The exact binomial chance of a split at least this lopsided when both groups collect events at the same rate per readable base; two-sided |
+| `p_value_chi2_between`, `q_value_chi2_between` | second opinion: the discounted statistic on chi-square with 1 df; two-sided |
+| `p_value_f_between`, `q_value_f_between` | second opinion: the same discounted statistic on F(1, `df_resid_between`); two-sided |
+| `note_between` | why Test B did not run, or `out_of_reach` (table below) |
+
+The p-value without the discount is not stored; it can be rebuilt from a kept column (`lrt_*`). Test B: `scipy.stats.chi2.sf(lrt_between, 1)`. Test A (one-sided): `scipy.stats.norm.sf(sign(rate_ratio_vs_genome − 1) × sqrt(lrt_vs_genome))`.
+
+| `clump_flag` | rule | what it tells the reader |
+|---|---|---|
+| (blank) | no entered cage holds 2 or more of the gene's events | the events are spread over cages; read the exact p-value |
+| `clump_no_discount` | a cage holds 2 or more, and the cage disagreement is 1 (or could not be computed) | the discount did not react, so the chi2 and F columns give no protection on this row; weigh the two count columns |
+| `clump_discounted` | a cage holds 2 or more, and the cage disagreement is above 1 | the discount reacted; compare the exact p-value with the F one |
+
+The flag never changes a p-value, a q-value or a family. The word says whether the discount moved, not by how much (read `dispersion_*` for the size). In Test B, two events in one cage of two equal-sized groups with equal readable bases give a disagreement of exactly 1, so a lone pair reads `clump_no_discount`; with unequal groups the same pair can read a little above 1 (1.15 in the larger group of 16 against 12 cages) and `clump_discounted`.
 
 | note | meaning |
 |---|---|
-| (blank) | tested. For Test A this includes a gene with no event in the group but a non-zero expectation: rate ratio 0, statistic 2 × `expected_{g}`, dispersion 1 |
+| (blank) | tested. For Test A this includes a gene with no event in the group but a non-zero expectation: rate ratio 0, exact p-value 1, statistic 2 × `expected_{g}`, dispersion 1 |
 | `below_cage_floor` | fewer entered cages than `quality_control.min_sample_num` in that group (Test B: in either group); nothing tested |
 | `no_events` | Test B only (`note_between`): neither group has an event in the gene, so there is nothing to compare; no p-value |
 | `no_exposure` | the expectation is zero (the group's cages have no event anywhere in the genome, or no readable base in the gene); nothing to compare against |
-| `no_residual_df` | Test B with one cage per group: the dispersion cannot be estimated; the rate ratio is reported, no p-value |
+| `no_residual_df` | Test B with one cage per group: no replicate, no verdict; the rate ratio is reported, no p-value of any kind |
+| `out_of_reach` | Test B only: the gene was tested and keeps its three p-values, but its best case does not beat the family's bar (`p_value_best_between` is above `alpha / K`, Tarone's rule), so it is left out of the correction and its three q-values are blank. The bar is stricter than `alpha` itself, so a gene whose best case lies between the two is left out as well; K is not stored. When no gene beats the bar, every tested gene reads this note |
 
-Benjamini-Hochberg runs within each of six families (Test A per group, Test B, and the raw twin of each) over the tested genes, per MAG when `statistics.fdr_group_by_mag_id` is true, otherwise over every gene of the comparison across all its MAGs. For Test A the tested genes are **every gene that was examined** (at the cage floor, with a non-zero expectation), hit or not: a gene that could have been hit and was not still counts in the correction, otherwise only the genes that were hit would be corrected over and single-event genes would pass together whenever events are rare. For Test B they are the genes with an event in at least one group. Untested genes keep a blank q-value. Reading a Test A row: `rate_ratio_vs_genome_{g}` above 1 with a small q is a gene that collected more events than its share; a rate ratio below 1 with a small q is a gene that collected fewer (possible only where the expectation is about 2 events or more).
+Benjamini-Hochberg gives every p-value column its own q-value, per MAG when `statistics.fdr_group_by_mag_id` is true, otherwise over every gene of the comparison across all its MAGs. **Test A** (per group): the family is **every gene that was examined** (at the cage floor, with a non-zero expectation), hit or not, and each q column is corrected over those of them that have its p-value: all of them for `exact` and `chi2`, and for `f` the genes with more than one kept cage (the `f` p-value is blank otherwise, so its family can be smaller). A gene that could have been hit and was not still counts in the correction, otherwise only the genes that were hit would be corrected over and single-event genes would pass together whenever events are rare. **Test B**: the family is the tested genes whose best case is at or below `alpha / K`, found by Tarone's rule from `p_value_best_between` at `statistics.p_value_threshold` (`--significance_level`); the three q columns share that one family, so the same genes are compared under three calculators. A tested gene outside it reads `out_of_reach`; on sparse data that can be every tested gene. Untested genes keep blank q-values. See [Which genes count in the correction](../usage/gene_de_novo_analysis.md#which-genes-count-in-the-correction).
 
 ## Figures and run report
 

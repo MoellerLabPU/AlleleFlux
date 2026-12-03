@@ -7,18 +7,26 @@ special, so every call is a false one.  It measures, per scenario, in what share
 of simulated comparisons the test calls at least one gene.  When nothing is
 going on, that share is the false-discovery rate, and it should not exceed 0.05.
 
-Two ways of correcting for many genes are measured side by side:
+Test A reports three p-values, all one-sided ("more events than the gene's
+share?"), and each is corrected with Benjamini-Hochberg over every examined
+gene (every gene with a non-zero expectation, hit or not).  The three are
+measured side by side:
 
-* ``hit_only``      Benjamini-Hochberg over the genes that collected an event
-                    (the rule until 2026-12).
-* ``all_examined``  Benjamini-Hochberg over every gene with a non-zero
-                    expectation, hit or not (the rule since).
+* ``exact``  the Poisson upper tail of the group's total events against the
+             total expected.  THE RULE THAT SHIPS, and the only one the pass
+             rule reads.
+* ``chi2``   the discounted likelihood-ratio statistic, read one-sided off the
+             normal curve.  A second opinion.
+* ``f``      the same statistic read one-sided off the t curve with the spare
+             cages.  A second opinion; a gene with a single informative cage
+             has none and is left out of this column's correction.
 
 Every design decision below (the model, the scenario grid, the number of
 simulated comparisons, the seed and the pass rule) was written down in
-``docs/superpowers/plans/2026-12-01-gene-test-family-fix-and-strict-count-plan.md``
-(Task 4) before this script was run.  Do not change one of them to make a
-scenario pass; a failing scenario is a finding.
+``docs/superpowers/plans/2026-12-03-gene-tests-exact-p-values-plan.md``
+(Task 6) before this script was run.  The model and the grid are those of the
+2026-12-01 run; the seed is new.  Do not change one of them to make a scenario
+pass; a failing scenario is a finding.
 
 The model, in plain words
 -------------------------
@@ -43,13 +51,16 @@ Three kinds of scenario:
              16 scenarios: events per cage 0.3 / 1 / 3 / 10, cages 8 / 16, cage
              rates equal or multiplied by a Gamma(1, 1) draw per genome and
              cage.  2,000 simulated comparisons each.  THE PASS RULE APPLIES
-             HERE: for ``all_examined`` the lower end of the exact 95 %
+             HERE: for ``exact`` the lower end of the exact 95 %
              interval of the share of comparisons with a call must be at or
              below 0.05.
 * ``burst``  4 scenarios, recorded without a pass rule: events arrive in bursts
              (each arrival puts 1 + Poisson(1) events into the same gene and
              cage; arrivals are halved so the mean number of events is
-             unchanged).  This is the case the dispersion discount exists for.
+             unchanged).  READ THESE ROWS TOO: the exact p treats every
+             event as independent and has no discount for a burst; only the
+             chi2 and f columns do.  A pass means "safe when events are
+             independent", not "safe with bursts".
 * ``power``  12 scenarios, recorded without a pass rule: one planted gene of 900
              bases in the first genome mutates 10, 30 or 100 times faster than
              its genome in every cage.  500 simulated comparisons each.
@@ -57,7 +68,7 @@ Three kinds of scenario:
 Usage
 -----
     python notebooks/gene_test_null_simulation.py --self-check-only
-    python notebooks/gene_test_null_simulation.py            # the full run
+    python notebooks/gene_test_null_simulation.py [--processes 4]   # the full run
 
 The full run writes ``notebooks/gene_test_null_simulation_results.tsv``.
 """
@@ -65,20 +76,22 @@ The full run writes ``notebooks/gene_test_null_simulation_results.tsv``.
 from __future__ import annotations
 
 import argparse
+import multiprocessing
 import time
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import binomtest, chi2
+from scipy.stats import binomtest, norm, poisson
+from scipy.stats import t as t_dist
 from statsmodels.stats.multitest import multipletests
 
 from alleleflux.scripts.statistics.poisson_rate_tests import gene_vs_genome
 
 # ----------------------------------------------------------------------------
-# Fixed by the plan (Task 4).  Not knobs: changing one changes the experiment.
+# Fixed by the plan (Task 6).  Not knobs: changing one changes the experiment.
 # ----------------------------------------------------------------------------
-SEED = 20261201  # the run's one random seed
+SEED = 20261203  # the run's one random seed (new: the 2026-12-01 run used 20261201)
 ALPHA = 0.05  # the q-value cut-off whose promise is on trial
 N_GENOMES = 20  # genomes in one simulated comparison
 N_GENES = 2000  # genes per genome, so 40,000 genes per comparison
@@ -89,30 +102,40 @@ INTERGENIC_SHARE = 0.12  # share of a genome that lies between genes
 MIN_READABLE = 0.5  # a cage reads between this fraction and all of a gene
 N_NULL_COMPARISONS = 2000  # simulated comparisons per null or burst scenario
 N_POWER_COMPARISONS = 500  # simulated comparisons per power scenario
-FAMILIES = ("hit_only", "all_examined")
+# the rule that ships first, then the two second opinions recorded beside it
+RULES = ("exact", "chi2", "f")
 
 
 # ----------------------------------------------------------------------------
 # The test's formula, for many genes at once
 # ----------------------------------------------------------------------------
-def vs_genome_p_values(observed: np.ndarray, expected: np.ndarray) -> np.ndarray:
-    """Test A's p-value for many genes at once: the array form of ``gene_vs_genome``.
+def vs_genome_p_values(observed: np.ndarray, expected: np.ndarray) -> dict:
+    """Test A's three p-values for many genes at once: the array form of ``gene_vs_genome``.
 
     Args:
         observed: events per gene and cage, shape (genes, cages).
         expected: expected events per gene and cage, same shape.
 
     Returns:
-        One p-value per gene; NaN for a gene whose every cage expects 0 (no
-        exposure: the pipeline does not test such a gene either).
+        A dict of arrays, one value per gene, all one-sided ("more than its
+        share?"): ``exact``, ``chi2`` and ``f``.  NaN in all three for a gene
+        whose every cage expects 0 (no exposure: the pipeline does not test
+        such a gene either); NaN in ``f`` alone for a gene with one
+        informative cage (no spare cage).
 
-    The steps are the ones of ``gene_vs_genome``, row by row: drop the cages
-    that expect 0, rate ratio = sum(o) / sum(e), statistic
-    2 * (sum(o) * ln rr - (rr - 1) * sum(e)) (which is 2 * sum(e) at zero
-    events), dispersion = max(1, Pearson X2 / (cages kept - 1)), p from
-    chi-square with 1 degree of freedom.  ``self_check`` proves the two agree.
+    The steps are the ones of ``gene_vs_genome``, row by row.  Drop the cages
+    that expect 0.  ``exact``: the Poisson chance of sum(o) or more events at
+    mean sum(e); 1 for a gene with no event.  The two lookups: rate ratio
+    rr = sum(o) / sum(e), statistic 2 * (sum(o) * ln rr - (rr - 1) * sum(e))
+    (which is 2 * sum(e) at zero events), dispersion = max(1, Pearson X2 /
+    (cages kept - 1)); the square root of statistic / dispersion gets a plus
+    sign when rr > 1 and a minus sign otherwise, and its upper tail is read
+    off the normal curve (``chi2``) and the t curve with cages kept - 1
+    degrees of freedom (``f``).  ``self_check`` proves all three agree with
+    the package.
 
-    Example: o = [[3, 0, 1]], e = [[0.2, 0.14, 0.5]] -> [0.147].
+    Example: o = [[3, 0, 1]], e = [[0.2, 0.14, 0.5]] -> exact 0.0107,
+    chi2 0.0736, f 0.142.
     """
     o = np.asarray(observed, dtype="float64")
     e = np.asarray(expected, dtype="float64")
@@ -120,15 +143,18 @@ def vs_genome_p_values(observed: np.ndarray, expected: np.ndarray) -> np.ndarray
     n_kept = kept.sum(axis=1)
     total_o = np.where(kept, o, 0.0).sum(axis=1)
     total_e = e.sum(axis=1)  # cages with e = 0 add nothing
-    p = np.full(len(o), np.nan)
     tested = n_kept > 0
-    hit = tested & (total_o > 0)
+    df_resid = n_kept - 1
+    # The exact p: sum(o) or more events where sum(e) were due.  poisson.sf at
+    # -1 is 1, which is the answer for a gene with no event.
+    exact = np.full(len(o), np.nan)
+    exact[tested] = poisson.sf(total_o[tested] - 1.0, total_e[tested])
+    # The statistic after the discount, and the side the gene is on.
+    stat = np.full(len(o), np.nan)
+    above = np.zeros(len(o), dtype=bool)
     quiet = tested & (total_o == 0)
-
-    # A gene with no event: statistic 2 * sum(e), dispersion 1.
-    p[quiet] = chi2.sf(2.0 * total_e[quiet], 1)
-
-    # A gene with events: the full formula, discount included.
+    stat[quiet] = 2.0 * total_e[quiet]  # no event: statistic 2 * sum(e), dispersion 1
+    hit = tested & (total_o > 0)
     if hit.any():
         oh, eh = o[hit], e[hit]
         big_o, big_e = total_o[hit], total_e[hit]
@@ -137,47 +163,63 @@ def vs_genome_p_values(observed: np.ndarray, expected: np.ndarray) -> np.ndarray
         fitted = rr[:, None] * eh  # what each cage is predicted under the best story
         with np.errstate(divide="ignore", invalid="ignore"):
             cells = np.where(fitted > 0, (oh - fitted) ** 2 / fitted, 0.0)
-        df_resid = n_kept[hit] - 1
-        with np.errstate(divide="ignore", invalid="ignore"):
             phi = np.where(
-                df_resid > 0, np.maximum(1.0, cells.sum(axis=1) / df_resid), 1.0
+                df_resid[hit] > 0,
+                np.maximum(1.0, cells.sum(axis=1) / df_resid[hit]),
+                1.0,
             )
-        p[hit] = chi2.sf(lrt / phi, 1)
-    return p
+        stat[hit] = lrt / phi
+        above[hit] = rr > 1.0
+    # signed root: plus for a gene above its share, minus for one at or below
+    z = np.where(above, 1.0, -1.0) * np.sqrt(np.maximum(stat, 0.0))
+    chi2_p = np.full(len(o), np.nan)
+    chi2_p[tested] = norm.sf(z[tested])
+    f_p = np.full(len(o), np.nan)
+    spare = tested & (df_resid > 0)
+    f_p[spare] = t_dist.sf(z[spare], df_resid[spare])
+    return {"exact": exact, "chi2": chi2_p, "f": f_p}
 
 
 def self_check(rng: np.random.Generator, n_genes: int = 300) -> None:
     """Stop unless ``vs_genome_p_values`` equals ``gene_vs_genome`` gene by gene.
 
     The simulation uses the array form for speed.  This check runs first, every
-    time, so the simulation can never be run on a copy of the formula that has
+    time, so the simulation can never be run on a copy of the formulas that has
     drifted from the pipeline's.  The random genes cover the awkward cases on
     purpose: no event at all, a single event, cages that expect 0, a single
-    cage, and a gene with no exposure.
+    cage, and a gene with no exposure.  All three p-values are compared.
     """
     n_cages = 9
     expected = rng.gamma(0.5, 0.2, size=(n_genes, n_cages))
     expected[rng.random((n_genes, n_cages)) < 0.25] = 0.0  # cages expecting 0
     expected[0] = 0.0  # a gene with no exposure at all
     expected[1, 1:] = 0.0  # a gene with one informative cage
+    expected[1, 0] = 0.3
     boost = rng.choice([0.0, 1.0, 5.0, 30.0], size=(n_genes, 1))
     observed = rng.poisson(expected * boost).astype("float64")
     observed[2] = 0.0  # a gene with no event
     fast = vs_genome_p_values(observed, expected)
     for i in range(n_genes):
-        slow = gene_vs_genome(observed[i], expected[i]).p_value
-        same = (np.isnan(slow) and np.isnan(fast[i])) or np.isclose(
-            slow, fast[i], rtol=1e-10, atol=0.0
-        )
-        if not same:
-            raise AssertionError(
-                f"gene {i}: gene_vs_genome says {slow}, the array form says {fast[i]} "
-                f"(observed {observed[i].tolist()}, expected {expected[i].tolist()})"
+        ref = gene_vs_genome(observed[i], expected[i])
+        for rule, slow in (
+            ("exact", ref.p_value_exact),
+            ("chi2", ref.p_value_chi2),
+            ("f", ref.p_value_f),
+        ):
+            same = (np.isnan(slow) and np.isnan(fast[rule][i])) or np.isclose(
+                slow, fast[rule][i], rtol=1e-10, atol=0.0
             )
+            if not same:
+                raise AssertionError(
+                    f"gene {i}, {rule}: gene_vs_genome says {slow}, the array form "
+                    f"says {fast[rule][i]} (observed {observed[i].tolist()}, "
+                    f"expected {expected[i].tolist()})"
+                )
     kinds = {
-        "no exposure": int(np.isnan(fast).sum()),
-        "no event": int(((observed.sum(axis=1) == 0) & ~np.isnan(fast)).sum()),
+        "no exposure": int(np.isnan(fast["exact"]).sum()),
+        "no event": int(((observed.sum(axis=1) == 0) & ~np.isnan(fast["exact"])).sum()),
         "one event": int((observed.sum(axis=1) == 1).sum()),
+        "no spare cage": int((np.isnan(fast["f"]) & ~np.isnan(fast["exact"])).sum()),
     }
     print(f"self-check passed on {n_genes} genes ({kinds})")
 
@@ -297,25 +339,28 @@ def simulate_comparison(
 
 
 def judge_comparison(observed: np.ndarray, expected: np.ndarray) -> dict:
-    """Run Test A and both corrections on one simulated comparison.
+    """Run Test A and its correction on one simulated comparison, under each rule.
 
-    Returns the counts the scenario table is built from: genes called under each
-    family, single-event genes and how many of them were called, and whether
-    gene 0 (the planted gene of a power scenario) was called.
+    Each of the three p-values is corrected with BH over every gene that has
+    one (``test_every_gene`` does the same: a column's family is its tested
+    genes).  Returns the counts the scenario table is built from: genes called
+    under each rule, single-event genes and how many of them were called, and
+    whether gene 0 (the planted gene of a power scenario) was called.
     """
     p = vs_genome_p_values(observed, expected)
     events = observed.sum(axis=1)
-    examined = ~np.isnan(p)  # every gene with a non-zero expectation
-    hit = examined & (events > 0)
-    single = examined & (events == 1)
+    single = ~np.isnan(p["exact"]) & (events == 1)
     out = {"single_event_genes": int(single.sum())}
-    for family, members in (("hit_only", hit), ("all_examined", examined)):
-        called = np.zeros(len(p), dtype=bool)
+    for rule in RULES:
+        members = ~np.isnan(p[rule])  # every examined gene with this p-value
+        called = np.zeros(len(events), dtype=bool)
         if members.any():
-            called[members] = multipletests(p[members], method="fdr_bh")[1] < ALPHA
-        out[f"genes_called_{family}"] = int(called.sum())
-        out[f"single_event_called_{family}"] = int((called & single).sum())
-        out[f"gene0_called_{family}"] = bool(called[0])
+            called[members] = (
+                multipletests(p[rule][members], method="fdr_bh")[1] < ALPHA
+            )
+        out[f"genes_called_{rule}"] = int(called.sum())
+        out[f"single_event_called_{rule}"] = int((called & single).sum())
+        out[f"gene0_called_{rule}"] = bool(called[0])
     return out
 
 
@@ -369,8 +414,10 @@ def scenario_grid() -> list[dict]:
     return grid
 
 
-def run_scenario(index: int, scenario: dict) -> dict:
+def run_scenario(job: tuple[int, dict]) -> dict:
     """Simulate one scenario and boil it down to one row of the results table."""
+    index, scenario = job
+    t0 = time.time()
     rng = np.random.default_rng([SEED, index])  # one independent stream per scenario
     design = draw_design(rng, scenario["n_cages"], scenario["hot_multiplier"])
     rows = []
@@ -386,6 +433,7 @@ def run_scenario(index: int, scenario: dict) -> dict:
     runs = pd.DataFrame(rows)
     n = len(runs)
     row = {
+        "scenario": index,
         "kind": scenario["kind"],
         "events_per_cage": scenario["events_per_cage"],
         "n_cages": scenario["n_cages"],
@@ -394,57 +442,60 @@ def run_scenario(index: int, scenario: dict) -> dict:
         "n_comparisons": n,
         "mean_single_event_genes": runs["single_event_genes"].mean(),
     }
-    for family in FAMILIES:
+    for rule in RULES:
         if scenario["kind"] == "power":
             # a call of an unplanted gene is the false one here
-            false_calls = (
-                runs[f"genes_called_{family}"] - runs[f"gene0_called_{family}"]
-            )
+            false_calls = runs[f"genes_called_{rule}"] - runs[f"gene0_called_{rule}"]
         else:
-            false_calls = runs[f"genes_called_{family}"]
+            false_calls = runs[f"genes_called_{rule}"]
         with_call = int((false_calls > 0).sum())
         interval = binomtest(with_call, n).proportion_ci(
             confidence_level=0.95, method="exact"
         )
-        row[f"share_with_false_call_{family}"] = with_call / n
-        row[f"ci_low_{family}"] = interval.low
-        row[f"ci_high_{family}"] = interval.high
-        row[f"mean_false_calls_{family}"] = false_calls.mean()
-        row[f"mean_single_event_called_{family}"] = runs[
-            f"single_event_called_{family}"
+        row[f"share_with_false_call_{rule}"] = with_call / n
+        row[f"ci_low_{rule}"] = interval.low
+        row[f"ci_high_{rule}"] = interval.high
+        row[f"mean_false_calls_{rule}"] = false_calls.mean()
+        row[f"mean_single_event_called_{rule}"] = runs[
+            f"single_event_called_{rule}"
         ].mean()
-        row[f"planted_gene_called_share_{family}"] = (
-            runs[f"gene0_called_{family}"].mean()
+        row[f"planted_gene_called_share_{rule}"] = (
+            runs[f"gene0_called_{rule}"].mean()
             if scenario["kind"] == "power"
             else np.nan
         )
-    # The pass rule, for the null scenarios and the shipped family only.
+    # The pass rule, for the no-signal scenarios and the rule that ships only.
     row["passes"] = (
-        bool(row["ci_low_all_examined"] <= ALPHA)
-        if scenario["kind"] == "no_signal"
-        else None
+        "yes"
+        if scenario["kind"] == "no_signal" and row["ci_low_exact"] <= ALPHA
+        else "no" if scenario["kind"] == "no_signal" else "not_judged"
     )
+    row["seconds"] = round(time.time() - t0)
     return row
 
 
-def put_the_test_on_trial(out_path: Path) -> pd.DataFrame:
-    """Run every scenario, save the table after each one, return it."""
-    grid = scenario_grid()
+def put_the_test_on_trial(out_path: Path, processes: int) -> pd.DataFrame:
+    """Run every scenario, save the table after each one, return it in grid order.
+
+    Scenarios run side by side; each has its own random stream (seeded by its
+    place in the grid), so the table is the same whatever ``processes`` is.
+    """
+    jobs = list(enumerate(scenario_grid()))
     done = []
     start = time.time()
-    for index, scenario in enumerate(grid):
-        t0 = time.time()
-        done.append(run_scenario(index, scenario))
-        table = pd.DataFrame(done)
-        table.to_csv(out_path, sep="\t", index=False)
-        print(
-            f"[{index + 1:>2}/{len(grid)}] {scenario['kind']:<5} events {scenario['events_per_cage']:>4} "
-            f"cages {scenario['n_cages']:>2} {'gamma' if scenario['heterogeneous'] else 'equal'} "
-            f"x{scenario['hot_multiplier']}: {time.time() - t0:5.0f} s "
-            f"(total {(time.time() - start) / 60:.1f} min)",
-            flush=True,
-        )
-    return pd.DataFrame(done)
+    with multiprocessing.Pool(processes) as pool:
+        for row in pool.imap_unordered(run_scenario, jobs):
+            done.append(row)
+            table = pd.DataFrame(done).sort_values("scenario")
+            table.to_csv(out_path, sep="\t", index=False)
+            print(
+                f"[{len(done):>2}/{len(jobs)}] scenario {row['scenario']:>2} {row['kind']:<9} "
+                f"events {row['events_per_cage']:>4} cages {row['n_cages']:>2} "
+                f"{row['cage_rates']} x{row['hot_multiplier']}: {row['seconds']} s "
+                f"(elapsed {(time.time() - start) / 60:.1f} min)",
+                flush=True,
+            )
+    return pd.DataFrame(done).sort_values("scenario").reset_index(drop=True)
 
 
 def main() -> None:
@@ -455,7 +506,10 @@ def main() -> None:
     parser.add_argument(
         "--self-check-only",
         action="store_true",
-        help="compare the array form of the formula with gene_vs_genome and stop",
+        help="compare the array form of the formulas with gene_vs_genome and stop",
+    )
+    parser.add_argument(
+        "--processes", type=int, default=1, help="scenarios simulated at once"
     )
     parser.add_argument(
         "--out",
@@ -467,12 +521,25 @@ def main() -> None:
     self_check(np.random.default_rng([SEED, 999]))
     if args.self_check_only:
         return
-    table = put_the_test_on_trial(args.out)
+    table = put_the_test_on_trial(args.out, args.processes)
     null = table[table["kind"] == "no_signal"]
     print(f"\nwrote {len(table)} scenarios to {args.out}")
     print(
-        f"null scenarios passing the rule for all_examined: {int(null['passes'].sum())} of {len(null)}"
+        f"no-signal scenarios passing the rule for the exact p-value: "
+        f"{int((null['passes'] == 'yes').sum())} of {len(null)}"
     )
+    # the burst rows cannot fail the rule, so they are printed where they
+    # cannot be missed: the exact p has no discount for events that arrive
+    # together
+    burst = table[table["kind"] == "burst"]
+    print("burst scenarios (no pass rule), share of comparisons with a false call:")
+    for _, row in burst.iterrows():
+        print(
+            f"  events {row['events_per_cage']:>4} cages {row['n_cages']:>2}: "
+            + ", ".join(
+                f"{rule} {row[f'share_with_false_call_{rule}']:.3f}" for rule in RULES
+            )
+        )
 
 
 if __name__ == "__main__":

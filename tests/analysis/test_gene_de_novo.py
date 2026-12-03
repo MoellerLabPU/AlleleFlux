@@ -1910,6 +1910,8 @@ def _run_cli(run, out, *extra):
             out,
             "--min_cages",
             "2",
+            "--significance_level",
+            "0.05",
             "--cpus",
             "1",
             *extra,
@@ -1952,7 +1954,23 @@ class TestGeneDeNovoCLI:
         # the control cages caught nothing anywhere in the genome, so the
         # gene's fair share there is 0: no expectation to test against
         assert row.expected_ctl == 0 and row.note_ctl == "no_exposure"
-        assert np.isfinite(row.p_value_between) and 0 < row.p_value_between < 1
+        # 2 events against 0 with equal readable bases, the three p-values:
+        # exact 2 * 0.5 ** 2 = 0.5 (the result); the statistic 2 * 2 ln 2 =
+        # 2.77 read off chi-square(1) and F(1, 2), the two second opinions
+        assert row.p_value_exact_between == pytest.approx(0.5)
+        assert row.p_value_chi2_between == pytest.approx(0.0959, rel=1e-2)
+        assert row.p_value_f_between == pytest.approx(0.2378, rel=1e-2)
+        # within treatment: 2 events where 0.6 were expected, 1 - exp(-0.6) * 1.6
+        assert row.p_value_exact_vs_genome_trt == pytest.approx(1 - np.exp(-0.6) * 1.6)
+        # one event per cage: two cages hit, no pile, a blank flag (read back
+        # from the file as missing)
+        assert (row.n_cages_hit_trt, row.max_events_one_cage_trt) == (2, 1)
+        assert pd.isna(row.clump_flag_trt) and pd.isna(row.clump_flag_between)
+        # the piles with their cage names, as they come back from the file:
+        # treatment cages A and B hold one event each; control holds none
+        # (an empty list is written blank and read back as missing)
+        assert row.events_per_cage_trt == "A:1, B:1"
+        assert pd.isna(row.events_per_cage_ctl)
         assert row.df_resid_between == 2 and np.isinf(row.rate_ratio_trt_vs_ctl)
         # the three per-MAG files, with the pinned columns
         events = pd.read_csv(os.path.join(out, "M1_gene_de_novo_events.tsv"), sep="\t")
@@ -2183,6 +2201,84 @@ class TestGeneDeNovoCLI:
             os.path.join(out, "gene_de_novo_tests_pre_post-trt_ctl.tsv"), sep="\t"
         )
         assert tests.iloc[0].n_de_novo_trt == 1
+
+    def test_the_significance_level_reaches_the_between_group_family(self, tmp_path):
+        # two treatment cages with one event each against two control cages
+        # with none: the best two events can do is 2 * 0.5 ** 2 = 0.5.  At the
+        # usual 0.05 the gene cannot reach the bar; at 0.6 it can, and is
+        # corrected (a family of one, so q is p in each of the three columns).
+        run = _write_run(tmp_path / "run")
+        name = "gene_de_novo_tests_pre_post-trt_ctl.tsv"
+        usual, loose = str(tmp_path / "usual"), str(tmp_path / "loose")
+        assert _run_cli(run, usual, "--strain_gate", "none").returncode == 0
+        # argparse keeps the LAST value of a repeated flag, so this overrides
+        # the 0.05 that _run_cli always passes
+        done = _run_cli(
+            run, loose, "--strain_gate", "none", "--significance_level", "0.6"
+        )
+        assert done.returncode == 0, done.stderr
+        at_005 = pd.read_csv(os.path.join(usual, name), sep="\t").iloc[0]
+        at_06 = pd.read_csv(os.path.join(loose, name), sep="\t").iloc[0]
+        assert at_005.p_value_best_between == pytest.approx(0.5)
+        assert at_005.p_value_best_between == pytest.approx(
+            at_005.p_value_exact_between
+        )
+        assert at_005.note_between == "out_of_reach"
+        assert pd.isna(at_06.note_between)  # a blank note reads back as missing
+        for kind in ("exact", "chi2", "f"):
+            assert np.isnan(at_005[f"q_value_{kind}_between"]), kind
+            assert at_06[f"q_value_{kind}_between"] == pytest.approx(
+                at_06[f"p_value_{kind}_between"]
+            ), kind
+
+    def test_the_command_refuses_to_run_without_a_significance_level(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "alleleflux-gene-de-novo",
+                "--comparison",
+                "pre_post-trt_ctl",
+                "--cache_dir",
+                "x",
+                "--allele_analysis_dir",
+                "x",
+                "--metadata",
+                "x",
+                "--prodigal_fasta",
+                "x",
+                "--fasta",
+                "x",
+                "--mag_mapping",
+                "x",
+                "--output_dir",
+                str(tmp_path),
+                "--min_cages",
+                "2",
+            ],
+        )
+        with pytest.raises(SystemExit) as stopped:
+            gene_de_novo_module.main()
+        assert stopped.value.code == 2  # argparse: a required argument is missing
+
+    @pytest.mark.parametrize("level", ["0", "1", "5", "nan"])
+    def test_a_significance_level_outside_0_to_1_stops_before_any_counting(
+        self, tmp_path, level
+    ):
+        # The level must lie strictly between 0 and 1.  A bad one has to stop
+        # the command at the door and name the flag: the per-genome counting
+        # is the long part of a real job, and it must not run in full first.
+        run = _write_run(tmp_path / "run")
+        out = tmp_path / "out"
+        done = _run_cli(
+            run, str(out), "--strain_gate", "none", "--significance_level", level
+        )
+        assert done.returncode == 2, done.stderr  # argparse's usage error
+        assert "--significance_level" in done.stderr
+        # nothing was counted, nothing was written
+        assert not out.exists() or not any(out.iterdir())
 
     def test_group_gate_is_refused_at_the_command_line(self, tmp_path):
         run = _write_run(tmp_path / "run")
@@ -2541,6 +2637,8 @@ class TestLaterTimepointFirst:
                 out,
                 "--min_cages",
                 "2",
+                "--significance_level",
+                "0.05",
                 "--cpus",
                 "1",
                 "--strain_gate",

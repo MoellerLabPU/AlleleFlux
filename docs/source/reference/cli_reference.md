@@ -1035,10 +1035,10 @@ Outputs `rising_origin_alleles.tsv` and `rising_origin_summary.tsv`; see [Output
 ```bash
 alleleflux-gene-de-novo --comparison LABEL --cache_dir DIR --allele_analysis_dir DIR \
   --metadata TSV --prodigal_fasta FNA --fasta FASTA --mag_mapping TSV --output_dir DIR \
-  --min_cages N [--strain_gate carrier --turnover_dir DIR] [options]
+  --min_cages N --significance_level ALPHA [--strain_gate carrier --turnover_dir DIR] [options]
 ```
 
-For every MAG with a mean-change table in `--allele_analysis_dir`: the letters whose cage-average share rose are the candidates; each is judged per cage with the site-level de novo rules (presence rule, baseline scope, cluster rule within the cage, carrier strain gate); the counted events are filed by gene and divided by the readable bases of the gene in that cage (mice sampled at both timepoints, at least `--min_cov` reads at both); then Test A (gene vs its genome, per group) and Test B (gene between the groups) with Benjamini-Hochberg per family. See [Outputs](outputs.md#gene-level-de-novo-accumulation).
+For every MAG with a mean-change table in `--allele_analysis_dir`: the letters whose cage-average share rose are the candidates; each is judged per cage with the site-level de novo rules (presence rule, baseline scope, cluster rule within the cage, carrier strain gate); the counted events are filed by gene and divided by the readable bases of the gene in that cage (mice sampled at both timepoints, at least `--min_cov` reads at both); then Test A (gene vs its genome, per group) and Test B (gene between the groups). Each test reports an exact p-value (the result) and two second opinions (`chi2`, `f`), each with a Benjamini-Hochberg q-value. See [Outputs](outputs.md#gene-level-de-novo-accumulation) and [Which p-value to read](../usage/gene_de_novo_analysis.md#which-p-value-to-read).
 
 | Argument | Default | Description |
 |----------|---------|-------------|
@@ -1051,6 +1051,7 @@ For every MAG with a mean-change table in `--allele_analysis_dir`: the letters w
 | `--mag_mapping` | required | MAG-to-contig mapping (`mag_id, contig_id`). |
 | `--output_dir` | required | Output directory: the tests table and the three per-MAG files. |
 | `--min_cages` | required | Cages per group a gene needs before it is tested (`quality_control.min_sample_num`). |
+| `--significance_level` | required | The level the q-values are read against (`statistics.p_value_threshold`), strictly between 0 and 1. The between-group test corrects only over the genes whose best possible exact p-value is at or below this level divided by Tarone's factor K (a bar stricter than the level itself); the other tested genes read `out_of_reach`. |
 | `--turnover_dir` | — | `{mag}_strain_turnover.tsv` tables; required by `--strain_gate carrier`. |
 | `--baseline_scope` | `cohort` | As `alleleflux-baseline-presence`: `individual`, `own_group`, `comparison` or `cohort`. |
 | `--witness_timepoints`, `--witness_groups`, `--pre_treatment_timepoints` | no restriction / no split | As `alleleflux-baseline-presence` (below): which sheet samples outside the comparison are read as baseline witnesses under the dated `cohort` scope, and which timepoints were sampled before treatment began. With the last one, a rise whose carrying witnesses were all sampled after treatment began reads `first_seen_after_treatment_began` in `origin`; it is never an event. |

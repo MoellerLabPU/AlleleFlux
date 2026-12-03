@@ -26,7 +26,10 @@ What is asserted, per scenario:
   (per-sample sidecar + summary);
 * longitudinal only: the hot gene (one de novo event per strain-keeping
   treatment mouse, none in control) is the only gene of its genome with
-  events, its between-group test is significant and its events are
+  events, its exact p-values equal the formulas on its own counts (Poisson
+  tail against the genome, binomial between the groups), its place in or
+  out of the between-group correction family is what Tarone's rule gives
+  for the table, and its events are
   ``de_novo`` in their cages, the block's positions are ``block_event`` in
   every treatment cage; the strain-swapped cage contributes no de novo
   event at all (its burst of new alleles is folded into blocks);
@@ -42,6 +45,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
+from scipy.stats import binomtest, poisson
 
 CON_THRESHOLD = 0.999  # strain_turnover.con_threshold in the generated configs
 Q_THRESHOLD = 0.05  # statistics.p_value_threshold / baseline_presence.threshold
@@ -421,16 +426,67 @@ def test_hot_gene_accumulates_in_treatment_and_no_other_gene_does(pipeline_run):
     # Control cages collected no event anywhere in the genome, so the gene's
     # expected count there is 0 for every cage: nothing to test against.
     assert row[f"note_{ctrl}"] == "no_exposure", row[f"note_{ctrl}"]
-    # Test A, treatment: one event per strain-keeping cage where the gene's
-    # share of the genome predicts ~0.13 each (chi-square curve).
-    assert row[f"p_value_vs_genome_{treat}"] < 0.02, row[f"p_value_vs_genome_{treat}"]
-    # Test B: n vs 0 events over matched readable bases.  Raw: chi-square of
-    # 2 n ln 2 (3 events: 0.041).  Discounted: the same score on F(1, cages-2),
-    # which charges for estimating the dispersion from six spare cages (0.087).
+    # Test A, treatment.  The result is the exact Poisson tail on the row's own
+    # numbers: the chance of at least n_planted events where expected_{treat}
+    # were due (one event per strain-keeping cage where the gene's share of
+    # the genome predicts ~0.13 each).
+    expected = float(row[f"expected_{treat}"])
+    exact_a = row[f"p_value_exact_vs_genome_{treat}"]
+    assert exact_a == pytest.approx(poisson.sf(n_planted - 1, expected), rel=1e-9)
+    assert exact_a < 0.02, exact_a
+    # Its second opinion on the normal curve (one-sided, like the exact p)
+    # agrees: the events sit one per cage, so there is nothing to discount.
+    assert row[f"p_value_chi2_vs_genome_{treat}"] < 0.02, row[
+        f"p_value_chi2_vs_genome_{treat}"
+    ]
+    # One event per cage: no cage holds a clump, so the flag is blank.
+    assert int(row[f"max_events_one_cage_{treat}"]) == 1
+    assert int(row[f"n_cages_hit_{treat}"]) == n_planted
+    assert pd.isna(row[f"clump_flag_{treat}"]) or row[f"clump_flag_{treat}"] == ""
+
+    # Test B: n vs 0 events.  The result is the exact binomial: every event
+    # landed in treatment, and under "no difference" each one lands there
+    # with a chance equal to treatment's share of the gene's readable bases
+    # (summed over the entered cages of the gene x cage table).
     assert np.isinf(row[f"rate_ratio_{treat}_vs_{ctrl}"])
-    assert row["p_value_raw_between"] < 0.05, row["p_value_raw_between"]
-    assert row["p_value_between"] < 0.1, row["p_value_between"]
-    assert row["note_between"] == "" or pd.isna(row["note_between"])
+    gene_cage = _read(d / f"{hot['mag']}_gene_de_novo_genes.tsv", dtype={"group": str})
+    mine = gene_cage[
+        (gene_cage["gene_id"] == hot["gene_id"]) & gene_cage["entered"].astype(bool)
+    ]
+    bases = mine.groupby("group")["covered_bp"].sum()
+    share = bases[treat] / (bases[treat] + bases[ctrl])
+    exact_b = binomtest(n_planted, n_planted, share, alternative="two-sided").pvalue
+    assert row["p_value_exact_between"] == pytest.approx(exact_b, rel=1e-9)
+    # The gene's best possible p: all its events in one group, whichever
+    # group gives the smaller p.  Here the split seen IS the treatment one.
+    best = min(exact_b, binomtest(0, n_planted, share, alternative="two-sided").pvalue)
+    assert row["p_value_best_between"] == pytest.approx(best, rel=1e-9)
+    # Second opinions: the cages agree (dispersion 1), so chi-square reads
+    # 2 n ln 2 undiscounted (3 events: 0.041) and F(1, cages-2) charges for
+    # estimating the disagreement from six spare cages (0.087).
+    assert row["dispersion_between"] == pytest.approx(1.0)
+    assert row["p_value_chi2_between"] < 0.05, row["p_value_chi2_between"]
+    assert row["p_value_f_between"] < 0.1, row["p_value_f_between"]
+    # Is the gene in Test B's correction family?  Never a hard-coded verdict:
+    # Tarone's rule is applied here to the table's own best cases at the
+    # run's significance level, per genome when the run corrects per genome.
+    with Path(pipeline_run.config_path).open() as fh:
+        stats_cfg = yaml.safe_load(fh)["statistics"]
+    alpha = float(stats_cfg["p_value_threshold"])
+    scope = genome if stats_cfg["fdr_group_by_mag_id"] else tests
+    reachable = scope["p_value_best_between"].dropna().to_numpy()
+    # K = the smallest k with (genes whose best case is <= alpha / k) <= k
+    big_k = next(
+        k for k in range(1, len(reachable) + 2) if (reachable <= alpha / k).sum() <= k
+    )
+    q_columns = [f"q_value_{kind}_between" for kind in ("exact", "chi2", "f")]
+    if best <= alpha / big_k:
+        assert pd.isna(row["note_between"]) or row["note_between"] == ""
+        assert row[q_columns].notna().all(), row[q_columns]
+    else:
+        # it keeps its three p-values, loses its q-values and says why
+        assert row["note_between"] == "out_of_reach", row["note_between"]
+        assert row[q_columns].isna().all(), row[q_columns]
     # No other gene of that genome collected a single event in either group:
     # the block plant is excluded by rule and the noise never clears the bar.
     others = genome[genome["gene_id"] != hot["gene_id"]]

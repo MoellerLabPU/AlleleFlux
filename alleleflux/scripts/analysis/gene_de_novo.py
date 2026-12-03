@@ -96,10 +96,7 @@ from alleleflux.scripts.analysis.de_novo_rules import (
 )
 
 # load_genes is re-exported here: tests and callers import it from this module.
-from alleleflux.scripts.statistics.poisson_rate_tests import (
-    result_columns,
-    test_every_gene,
-)
+from alleleflux.scripts.statistics.poisson_rate_tests import test_every_gene
 from alleleflux.scripts.utilities.cache_io import SiteMatcher, iter_cache_views
 from alleleflux.scripts.utilities.genes import load_genes  # noqa: F401 (re-export)
 from alleleflux.scripts.utilities.logging_config import setup_logging
@@ -1819,16 +1816,22 @@ def hunt_the_hot_genes(args: argparse.Namespace) -> int:
         groups,
         min_cages=args.min_cages,
         fdr_by_mag=args.fdr_group_by_mag_id,
+        # the level the q-values are read against; it decides which genes the
+        # between-group test corrects over (poisson_rate_tests.tarone_family)
+        alpha=args.significance_level,
     )
     path = os.path.join(args.output_dir, f"gene_de_novo_tests_{args.comparison}.tsv")
     tests.to_csv(path, sep="\t", index=False)
-    n_between = int(tests["p_value_between"].notna().sum()) if len(tests) else 0
+    # The closing line reports the between-group test by its result column,
+    # the exact p-value (the chi2 and F columns beside it are second opinions).
+    exact_between = tests["p_value_exact_between"]
+    n_between = int(exact_between.notna().sum()) if len(tests) else 0
     logger.info(
         f"wrote {len(tests):,} MAG x gene rows to {path}; {n_between:,} genes tested "
         f"between groups at the floor of {args.min_cages} cages per group"
         + (
-            f"; smallest p_value_between {tests['p_value_between'].min():.3g} "
-            f"({tests.loc[tests['p_value_between'].idxmin(), 'gene_id']})"
+            f"; smallest p_value_exact_between {exact_between.min():.3g} "
+            f"({tests.loc[exact_between.idxmin(), 'gene_id']})"
             if n_between
             else ""
         )
@@ -1937,6 +1940,15 @@ def main():
         help="Benjamini-Hochberg per MAG instead of over every gene of the comparison",
     )
     parser.add_argument(
+        "--significance_level",
+        type=float,
+        required=True,
+        help="the level the q-values are read against (statistics.p_value_threshold); "
+        "the between-group test corrects only over the genes whose best possible "
+        "p-value is at or below this level divided by Tarone's factor K (a bar "
+        "stricter than the level itself), the others read out_of_reach",
+    )
+    parser.add_argument(
         "--min_cov", type=int, default=5, help="Reads before any verdict"
     )
     parser.add_argument(
@@ -1957,6 +1969,14 @@ def main():
         parser.error("--strain_gate carrier needs --turnover_dir")
     if args.min_cages < 1:
         parser.error("--min_cages must be >= 1")
+    # Checked here, before any counting: the tests step would refuse a bad
+    # level too, but only after every genome has been counted, which is the
+    # long part of the job.  (NaN fails the comparison, so it is refused.)
+    if not 0.0 < args.significance_level < 1.0:
+        parser.error(
+            f"--significance_level must be strictly between 0 and 1, "
+            f"got {args.significance_level}"
+        )
     return hunt_the_hot_genes(args)
 
 

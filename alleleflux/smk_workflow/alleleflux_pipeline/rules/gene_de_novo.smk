@@ -12,9 +12,10 @@ gene against its own genome; Test B between the groups; BH q-values).
 Its targets are generated with the other downstream analyses (gated by
 use_gene_de_novo, off under allele_analysis_only, longitudinal only, at
 least one QC-eligible MAG).  The knobs are read once in common.smk
-(``gene_de_novo_params``); the cage floor is quality_control.min_sample_num
-and BH follows statistics.fdr_group_by_mag_id, both shared with the rest of
-the run.
+(``gene_de_novo_params``); the cage floor is quality_control.min_sample_num,
+BH follows statistics.fdr_group_by_mag_id and the significance level (which
+decides the genes Test B corrects over) is statistics.p_value_threshold, all
+three shared with the rest of the run.
 """
 
 
@@ -80,6 +81,11 @@ rule gene_de_novo:
             if config["statistics"].get("fdr_group_by_mag_id", False)
             else ""
         ),
+        # the level the q-values are read against, shared with the scores and
+        # the figures; the between-group gene test corrects only over the
+        # genes whose best possible p-value is at or below this level divided
+        # by Tarone's factor K
+        significance_level=config["statistics"].get("p_value_threshold", 0.05),
         # the presence rule, the SAME dict pairwise_ani and baseline_presence read
         min_cov=PRESENCE_RULE["min_cov"],
         min_freq=PRESENCE_RULE["min_freq"],
@@ -107,6 +113,7 @@ rule gene_de_novo:
             {params.pre_treatment_arg} \
             --min_cages {params.min_cages} \
             {params.fdr_arg} \
+            --significance_level {params.significance_level} \
             --min_cov {params.min_cov} \
             --min_freq {params.min_freq} \
             --fdr {params.fdr} \
