@@ -73,6 +73,9 @@ slurm-jobname-prefix: "alleleflux"
 # --- Retries ---
 # Per-rule retries (mem_step / time_step) are configured in the AlleleFlux
 # config.yml under `resources.retries`. This profile-level cap is a safety net.
+# A retry is always a NEW submission by the driver, with the next attempt's
+# memory and time; a job that fails is never started again inside itself
+# (get_retries in shared/common.smk gives 0 inside a job).
 restart-times: 2
 
 # --- SLURM log directory ---

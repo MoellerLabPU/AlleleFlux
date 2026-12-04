@@ -210,16 +210,37 @@ def get_threads(rule_name=None):
 def get_retries(rule_name=None):
     """
     Get retry count for a rule, for use in the rule-level retries: directive.
-    
-    Checks per-rule override first, then falls back to global resources.retries.
-    Default is 2 retries if not specified.
-    
+
+    In the driver (the Snakemake process the user started): the per-rule
+    override if there is one, else the global resources.retries, else 2.
+
+    Inside a job (the copy of Snakemake that a cluster job runs): always 0.
+    A job gets its memory and time when it is submitted, so only the driver
+    can give a failed job more, by submitting it again with the next attempt
+    number (see get_mem_mb / get_time / get_runtime).  Snakemake starts the
+    copy inside a job with ``--retries 0`` for this reason, but a rule's own
+    ``retries:`` directive overrides that setting.  A count above 0 in here
+    made a rule that ran out of memory start again inside the same job, at
+    the same real limit, up to (retries + 1) times at each level before the
+    driver ever resubmitted it; and SLURM then marked the whole job step
+    "out of memory" for the earlier kill, so even a retry that finished had
+    its output removed.
+
+    Example, resources.retries = 2 and a rule killed for memory at 180G with
+    mem_step 170G:
+        driver          -> 2: it resubmits the job with 350G, then 520G
+        inside the job  -> 0: the job ends at the first failure
+
     Args:
         rule_name: Name of the Snakemake rule (optional)
-    
+
     Returns:
-        int: Number of retries
+        int: Number of retries (0 inside a job)
     """
+    # workflow.is_main_process is Snakemake's own answer to "am I the driver?"
+    # (False for the copies it starts inside jobs and for its subprocesses).
+    if not workflow.is_main_process:
+        return 0
     return _get_retries_for_rule(rule_name)
 
 
