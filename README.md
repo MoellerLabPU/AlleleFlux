@@ -13,6 +13,7 @@
 - **Parallelism and divergence scoring** -- quantify parallel allele frequency changes across replicates and divergence between groups, with outlier gene detection
 - **Five statistical test types** -- two-sample paired/unpaired, single-sample, Linear Mixed Models (LMM), and Cochran-Mantel-Haenszel (CMH) tests
 - **dN/dS ratio calculation** -- measure selection pressure on genes via the Nei-Gojobori method with path averaging
+- **Gene-level de novo accumulation** -- find genes that collect new alleles faster than the rest of their genome, or faster in one group than in the other, with the cage as the replicate (longitudinal data)
 - **Automated quality control** -- coverage-based filtering and MAG eligibility determination
 - **Taxonomic aggregation** -- aggregate results from phylum to species using GTDB taxonomy
 - **Visualization workflow** -- generate allele frequency trajectory plots
@@ -129,8 +130,8 @@ analysis:
   use_cmh: True                   # CMH test
 
   timepoints_combinations:
-    - timepoint: ["pre", "post"]
-      focus: "post"
+    - earlier: "pre"
+      later: "post"
 
   groups_combinations:
     - ["treatment", "control"]
@@ -185,7 +186,7 @@ resources:
 | | `use_lmm` | Enable Linear Mixed Models |
 | | `use_significance_tests` | Enable two-sample/single-sample tests |
 | | `use_cmh` | Enable Cochran-Mantel-Haenszel tests |
-| | `timepoints_combinations` | Timepoint pairs with focus timepoint |
+| | `timepoints_combinations` | Timepoint pairs as `earlier` / `later` (the later one is the focus) |
 | | `groups_combinations` | Groups to compare |
 | **quality_control** | `min_sample_num` | Minimum samples required per MAG |
 | | `breadth_threshold` | Minimum coverage breadth (0-1) |
@@ -280,6 +281,16 @@ alleleflux_output/
 ```
 
 See [Output Reference](https://alleleflux.readthedocs.io/en/latest/reference/outputs.html) for file format details.
+
+**Reading the gene-level de novo tests.** Each of the two gene tests (a gene against its genome, and a gene between the two groups) reports three p-values, each with its own q-value:
+
+| Column | Role |
+|--------|------|
+| `p_value_exact_*`, `q_value_exact_*` | **The result.** An exact test on the event counts, valid however few events there are. It treats every event as independent. |
+| `p_value_f_*`, `q_value_f_*` | Second opinion. Asks whether the cages agree, and discounts a gene whose events sit in one cage. |
+| `p_value_chi2_*`, `q_value_chi2_*` | The same second opinion on a bolder curve, for studies with many cages. |
+
+Exact small and F small is the strongest result. Exact small and F not: check `n_cages_hit_*`, `max_events_one_cage_*`, the piles listed in `events_per_cage_*` and the `clump_flag_*` word, because one cage may be carrying the gene. See [Which p-value to read](https://alleleflux.readthedocs.io/en/latest/usage/gene_de_novo_analysis.html#which-p-value-to-read).
 
 ## CLI Tools
 
