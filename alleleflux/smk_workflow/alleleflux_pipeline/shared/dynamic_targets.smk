@@ -671,49 +671,129 @@ def generate_regional_contrast_targets(tp, gr):
     return targets
 
 
-def generate_dnds_analysis_targets(tp, gr):
-    """
-    Generate dN/dS analysis targets, which are now directories, one for each subject.
-    
-    This function checks MAG eligibility before generating targets. If no MAGs
-    are eligible for the test type used by dN/dS analysis, no targets are generated.
-    This prevents downstream rules (like p_value_summary) from running when
-    there's no data to process.
-    
-    Triggers the preprocessing eligibility checkpoint to ensure the eligibility
-    file exists and is up-to-date before checking eligibility.
-    """
-    targets = []
+def dnds_site_tables(scope, group):
+    """The per-site results tables one dN/dS cell (scope + group) reads.
 
+    A cell's significant sites come from the results table of the configured
+    test (``dnds.dn_ds_test_type``):
+
+    * within-group test: one table per comparison of the scope (a timepoint
+      pair) that lists ``group`` AND has at least one genome eligible for that
+      group's test.  A group shared by several comparisons therefore reads
+      several tables; the dN/dS command unites its sites from them;
+    * between-group test: the scope is one comparison, so its one table, when
+      any genome is eligible there.
+
+    Returns the paths in the config's comparison order; empty when the cell has
+    nothing to read (then it is not a cell: see ``dnds_cells``).
+
+    Example (within-group test, timepoint pair ``pre_post``, comparisons
+    fat-vs-control and lean-vs-control, the control group eligible in both):
+    ``dnds_site_tables("pre_post", "control")`` -> the single-sample tables of
+    ``pre_post-fat_control`` and ``pre_post-lean_control``;
+    ``dnds_site_tables("pre_post", "fat")`` -> the first one only.
+
+    Call it only after every comparison's eligibility table exists (the
+    Snakefile does, after its comparison loop): ``get_eligible_mags`` reads
+    those tables.
+    """
+    base_type = get_base_test_type(DN_DS_TEST_TYPE)
+    tables = []
+    for timepoints, groups_label, treatment, control in DNDS_SCOPES[scope]:
+        if str(group) not in (treatment, control):
+            continue
+        eligible = get_eligible_mags(timepoints, groups_label, base_type)
+        if DNDS_WITHIN_GROUP:
+            # (genome, group) entries: this group needs a genome of its own.
+            # str(): the group comes back from a column name and could be a
+            # number if a reader ever changes.
+            eligible = [mag for mag, grp in eligible if str(grp) == str(group)]
+        if not eligible:
+            continue
+        tables.append(
+            os.path.join(
+                OUTDIR,
+                "p_value_summary",
+                f"{timepoints}-{groups_label}",
+                f"p_value_summary_{base_type}_{timepoints}-{groups_label}.tsv",
+            )
+        )
+    return tables
+
+
+def dnds_cells():
+    """Every dN/dS cell of the run: ``(scope, group, [subject_id, ...])``.
+
+    One cell = one scope and one group = one set of per-mouse jobs and one set
+    of roll-up tables.  A group is a cell when it has at least one results
+    table to read (``dnds_site_tables``) and at least one mouse sampled at both
+    timepoints.  Cells come in the config's order; within a scope each group
+    appears once, however many comparisons list it.
+
+    Example (within-group test, timepoint pair ``pre_post``, comparisons
+    fat-vs-control and lean-vs-control; paired mice m1 in fat, m2 in lean, m3
+    and m4 in control; every group has an eligible genome):
+    ``[("pre_post", "fat", ["m1"]), ("pre_post", "control", ["m3", "m4"]),
+    ("pre_post", "lean", ["m2"])]``.  The control group is ONE cell although
+    two comparisons list it.  With a between-group test the same run has four
+    cells: fat and control under ``pre_post-fat_control``, lean and control
+    under ``pre_post-lean_control``.
+    """
+    cells = []
+    for scope, comparisons in DNDS_SCOPES.items():
+        # every comparison of a scope shares the timepoint pair
+        timepoints = comparisons[0][0]
+        # the scope's groups, each once, first-seen order
+        groups = list(
+            dict.fromkeys(
+                name
+                for _, _, treatment, control in comparisons
+                for name in (treatment, control)
+            )
+        )
+        for group in groups:
+            if not dnds_site_tables(scope, group):
+                continue
+            subjects = [
+                str(subject_id)
+                for subject_id, _, _ in parse_metadata_for_timepoint_pairs(
+                    timepoints, group
+                )
+            ]
+            if not subjects:
+                continue
+            cells.append((scope, group, subjects))
+    return cells
+
+
+def generate_dnds_analysis_targets():
+    """The dN/dS targets of the whole run: three roll-up tables per cell.
+
+    The roll-up tables of a cell (``dnds_rollup_tables``) are made from its
+    per-mouse results, so asking for them pulls one dN/dS job per paired mouse
+    of the cell.  A cell is listed once, so a group shared by several
+    comparisons of a timepoint pair is analysed once.
+
+    Run-level, not per comparison: a shared group's cell reads the eligibility
+    tables of ALL its comparisons, so this is called after the Snakefile's
+    comparison loop has made every one of them.
+
+    Returns ``[]`` for single-timepoint data (dN/dS needs two samples of a
+    mouse) and when ``analysis.use_dnds`` is off (on by default).
+    """
     # dN/dS is only applicable to longitudinal data.
     if DATA_TYPE != "longitudinal":
-        return targets
+        return []
 
     # Honour the opt-out flag; defaults to True (run by default)
     if not config["analysis"].get("use_dnds", True):
-        return targets
+        return []
 
-    # Map dN/dS test type to base eligibility test type using shared helper.
-    eligibility_test_type = get_base_test_type(DN_DS_TEST_TYPE)
-
-    # No defensive ``checkpoints.preprocessing_eligibility_*.get()`` call here:
-    # ``get_eligible_mags`` -> ``get_mags_by_preprocessing_eligibility`` performs
-    # that gating itself via ``.output.out_fPath``.  See shared/common.smk.
-    eligible_mags = get_eligible_mags(tp, gr, eligibility_test_type)
-    if not eligible_mags:
-        # No eligible MAGs - don't generate any dN/dS targets
-        return targets
-
-    # Get subject pairs to determine how many directories to expect.
-    subject_pairs = parse_metadata_for_timepoint_pairs(tp, gr)
-    subjects = [str(subject_id) for subject_id, _, _ in subject_pairs]
-
-    # A directory is created for each subject; we target its sentinel so
-    # Snakemake's notion of "done" matches a successful subprocess exit
-    # rather than the directory simply existing.
-    for subject in subjects:
-        targets.append(dnds_sentinel(tp, gr, subject))
+    targets = []
+    for scope, group, _subjects in dnds_cells():
+        targets.extend(sorted(dnds_rollup_tables(scope, group).values()))
     return targets
+
 
 def get_tested_mags():
     """The MAG universe for pairwise ANI and everything downstream of it: every MAG

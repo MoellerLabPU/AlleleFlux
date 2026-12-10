@@ -86,10 +86,6 @@ def get_final_pipeline_outputs(wildcards):
                 # reads the mean-change tables and the cache).
                 final_targets.extend(generate_gene_de_novo_targets(tp, gr))
                 
-            # dN/dS Analysis Targets
-            if not config["analysis"].get("allele_analysis_only", False):
-                final_targets.extend(generate_dnds_analysis_targets(tp, gr))
-
             # Regional Contrast Targets (longitudinal only)
             if not config["analysis"].get("allele_analysis_only", False):
                 final_targets.extend(generate_regional_contrast_targets(tp, gr))
@@ -101,6 +97,14 @@ def get_final_pipeline_outputs(wildcards):
     # too, so this is belt-and-suspenders matching generate_p_value_summary_targets).
     if not config["analysis"].get("allele_analysis_only", False):
         final_targets.extend(generate_significant_sites_summary_targets())
+
+    # dN/dS: one set of roll-up tables per cell (scope + group).  After the loop,
+    # not inside it: with a within-group test a group shared by several
+    # comparisons of a timepoint pair is ONE cell, and deciding whether it has
+    # anything to read means opening the eligibility table of every one of those
+    # comparisons -- which the loop above has just made.
+    if not config["analysis"].get("allele_analysis_only", False):
+        final_targets.extend(generate_dnds_analysis_targets())
 
     # Run-once standing-vs-de-novo tally over every comparison's rising table
     # (and the strain classification, when on): after the loop, like the rollup.

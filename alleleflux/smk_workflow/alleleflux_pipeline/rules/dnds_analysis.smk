@@ -25,8 +25,13 @@ rule dnds_from_timepoints:
     eligible MAGs, and outputs to a directory.
     """
     input:
-        # P-value summary file for the specified test type
-        significant_sites=get_significant_sites_df_path(),
+        # P-value summary file for the specified test type.  Looked up only when
+        # a dN/dS job is planned (a function, not a value worked out while the
+        # rule file loads): a run with dN/dS off never reads
+        # ``dnds.dn_ds_test_type``, so a mistyped name there cannot stop it.
+        significant_sites=lambda wildcards: get_significant_sites_df_path().format(
+            timepoints=wildcards.timepoints, groups=wildcards.groups
+        ),
         # The comparison's cache files (every QC-eligible MAG at both timepoints):
         # the two samples' counts come from these; declared so a missing or stale
         # cache re-runs the cache job rather than failing inside the command.

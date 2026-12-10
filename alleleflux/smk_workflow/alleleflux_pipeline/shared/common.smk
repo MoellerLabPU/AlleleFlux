@@ -1061,6 +1061,49 @@ def get_base_test_type(test_type):
         raise ValueError(f"Unsupported test type: {test_type}")
 
 
+def dnds_uses_within_group_test(dnds_on, test_type):
+    """Is dN/dS fed by a WITHIN-group test?  Asked only when dN/dS is on.
+
+    A within-group test finds, for one group on its own, the sites that
+    changed between the two timepoints, so its significant sites belong to a
+    (timepoint pair, group) and each group is analysed with its own mice at
+    its own sites.  A between-group test's sites belong to a comparison.
+
+    Parameters:
+        dnds_on (bool): whether this run does dN/dS at all.
+        test_type (str): ``dnds.dn_ds_test_type`` from the config.
+
+    Returns:
+        bool: True for the within-group test types.  Always False when
+        ``dnds_on`` is False, WITHOUT looking at ``test_type``: a run that
+        never does dN/dS must not stop over a setting it never reads.
+
+    Raises:
+        ValueError: ``dnds_on`` and ``test_type`` is not a known test type.
+
+    Example: ``(True, "single_sample_tTest")`` -> True;
+    ``(True, "two_sample_paired_tTest")`` -> False;
+    ``(True, "single_sample_ttest")`` (a typo) -> ValueError;
+    ``(False, "single_sample_ttest")`` -> False.
+    """
+    if not dnds_on:
+        return False
+    return get_base_test_type(test_type) in (
+        "single_sample",
+        "lmm_across_time",
+        "cmh_across_time",
+    )
+
+
+# Everything on the dN/dS path branches on this one flag.  dN/dS is on for
+# longitudinal data unless ``analysis.use_dnds`` says otherwise (the same two
+# conditions generate_dnds_analysis_targets checks).
+DNDS_WITHIN_GROUP = dnds_uses_within_group_test(
+    DATA_TYPE == "longitudinal" and config["analysis"].get("use_dnds", True),
+    DN_DS_TEST_TYPE,
+)
+
+
 if DATA_TYPE == "single":
     OUTDIR = os.path.join(OUTDIR, "single_timepoint")
 elif DATA_TYPE == "longitudinal":
@@ -1314,15 +1357,101 @@ def comparison_timepoints(timepoints_label):
     return parts
 
 
-def dnds_sentinel(timepoints, groups, subject_id):
-    """Path to the sentinel marker for a per-subject dN/dS output directory."""
+def dnds_scope(timepoints, groups):
+    """The dN/dS scope one comparison belongs to (the folder its results go in).
+
+    dN/dS is run per **cell** = scope + group.  What the scope is depends on
+    which test supplies the significant sites:
+
+    * a within-group test (``DNDS_WITHIN_GROUP``): the timepoint pair, because a
+      group's own change over time does not depend on which other group it is
+      compared with.  A group that sits in several comparisons of a timepoint
+      pair is therefore ONE cell, analysed once;
+    * a between-group test: the comparison, because there the significant
+      sites are a property of the pair of groups.
+
+    Example: ``dnds_scope("pre_post", "fat_control")`` -> ``"pre_post"`` with a
+    within-group test, ``"pre_post-fat_control"`` with a between-group one.
+    """
+    if DNDS_WITHIN_GROUP:
+        return timepoints
+    return f"{timepoints}-{groups}"
+
+
+def build_dnds_scopes(timepoints_labels, groups_combinations, within_group):
+    """Every dN/dS scope of the run and the comparisons behind it.
+
+    Rules and target generators look a scope up in this table; nothing takes a
+    scope's folder name apart to recover its timepoints or groups.
+
+    Parameters:
+        timepoints_labels: the run's timepoint-pair labels, e.g. ``["pre_post"]``.
+        groups_combinations: the config's list of ``{"treatment", "control"}``
+            entries.  YAML reads a group written ``20`` as a number, so both
+            names are turned into text here.
+        within_group: ``DNDS_WITHIN_GROUP``.
+
+    Returns:
+        dict: scope -> list of ``(timepoints, groups_label, treatment, control)``,
+        in the config's order.  Within-group: one scope per timepoint pair,
+        listing every comparison.  Between-group: one scope per comparison.
+
+    Example: timepoint pair ``pre_post``, comparisons fat-vs-control and
+    lean-vs-control.  Within-group gives
+    ``{"pre_post": [("pre_post", "fat_control", "fat", "control"),
+    ("pre_post", "lean_control", "lean", "control")]}`` (the control group is
+    shared, so it will be one cell reading both comparisons' tables);
+    between-group gives the two scopes ``"pre_post-fat_control"`` and
+    ``"pre_post-lean_control"`` with one comparison each.
+    """
+    scopes = {}
+    for timepoints in timepoints_labels:
+        for combo in groups_combinations:
+            treatment, control = str(combo["treatment"]), str(combo["control"])
+            groups_label = f"{treatment}_{control}"
+            scope = timepoints if within_group else f"{timepoints}-{groups_label}"
+            scopes.setdefault(scope, []).append(
+                (timepoints, groups_label, treatment, control)
+            )
+    return scopes
+
+
+def dnds_sentinel(scope, group, subject_id):
+    """Path to the "done" marker of one mouse's dN/dS output folder.
+
+    Example: ``dnds_sentinel("pre_post", "fat", "m7")`` ->
+    ``<run>/dnds_analysis/pre_post/fat/m7/.dnds_done``.
+    """
     return os.path.join(
         OUTDIR,
         "dnds_analysis",
-        f"{timepoints}-{groups}",
+        scope,
+        str(group),
         str(subject_id),
         SENTINEL_DNDS,
     )
+
+
+def dnds_rollup_tables(scope, group):
+    """Paths of the three tables that gather one cell's per-mouse dN/dS results.
+
+    Returns a dict keyed by what one row is: ``mouse_genome`` (one mouse and
+    genome), ``mouse_gene`` (one mouse and gene), ``genome`` (one genome, over
+    the cell's mice).
+
+    Example: ``dnds_rollup_tables("pre_post", "fat")["genome"]`` ->
+    ``<run>/dnds_analysis/pre_post/fat/dnds_genome_pre_post_fat.tsv``.
+    """
+    return {
+        key: os.path.join(
+            OUTDIR,
+            "dnds_analysis",
+            scope,
+            str(group),
+            f"dnds_{key}_{scope}_{group}.tsv",
+        )
+        for key in ("mouse_genome", "mouse_gene", "genome")
+    }
 
 def transition_labels(combos) -> str:
     """``EARLIER:LATER`` for every two-timepoint combination, space-joined.
@@ -1398,6 +1527,12 @@ group_values = sorted(
     {gr["treatment"] for gr in config["analysis"]["groups_combinations"]}
     | {gr["control"] for gr in config["analysis"]["groups_combinations"]}
 )
+# Every dN/dS scope of this run and the comparisons behind it (see
+# build_dnds_scopes): looked up by the dN/dS rules and target generators.
+DNDS_SCOPES = build_dnds_scopes(
+    timepoints_labels, config["analysis"]["groups_combinations"], DNDS_WITHIN_GROUP
+)
+
 # Build the regex: optionally an underscore and one of the allowed group values.
 group_str_regex = "(_({}))?".format("|".join(group_values))
 
@@ -1808,83 +1943,73 @@ def get_mags_by_preprocessing_eligibility(timepoints, groups, test_type, group=N
     return df.loc[df[eligible_column] == True, "MAG_ID"].tolist()
 
 
-def parse_metadata_for_timepoint_pairs(timepoints_label, groups_label):
-    """
-    Parse metadata to identify ancestral-derived sample pairs for dN/dS analysis.
-    
-    For longitudinal data, this function:
-    1. Identifies the derived timepoint from the 'focus' field in config
-    2. Treats the other timepoint as ancestral
-    3. Matches samples by subject ID across timepoints
-    4. Validates exactly 2 samples per subject-timepoint combination
-    
+def parse_metadata_for_timepoint_pairs(timepoints_label, group):
+    """The mice of ONE group sampled at both timepoints of a comparison.
+
+    dN/dS compares a mouse's earlier (ancestral) sample with its later
+    (derived) one, so only mice with a sample at each timepoint count.
+
+    Every column of the sheet is read as text.  A group, subject or sample
+    name made of digits (a group called ``20``) would otherwise be read as a
+    number and never equal the text it is compared with: the filter would
+    match no row and the group would silently have no mouse.
+
     Parameters:
-        timepoints_label (str): Timepoint combination label (e.g., "pre_post")
-        groups_label (str): Group combination label (e.g., "fat_control")
-    
+        timepoints_label (str): ``EARLIER_LATER``, e.g. ``"pre_post"``.
+        group (str): one group name, e.g. ``"fat"``.
+
     Returns:
-        list: Tuples of (subject_id, ancestral_sample_id, derived_sample_id)
+        list: ``(subject_id, ancestral_sample_id, derived_sample_id)`` tuples,
+        sorted by subject; empty when the group has no such mouse.
+
+    Raises:
+        ValueError: the data are not longitudinal, or a mouse of the group has
+        more than one sample at one of the two timepoints (which sample to
+        compare would be a guess).
+
+    Example: group ``fat`` holds m1 (samples s1 at pre, s2 at post) and m2
+    (s3 at pre only) -> ``[("m1", "s1", "s2")]``; m2 has no later sample.
     """
-    metadata_path = config["input"]["metadata_path"]
-    metadata_df = pd.read_csv(metadata_path, sep="\t")
-    
-    # Parse timepoint and group information
-    if "_" in timepoints_label and DATA_TYPE == "longitudinal":
-        timepoint1, timepoint2 = timepoints_label.split("_")
-        
-        # Determine ancestral and derived timepoints based on focus
-        focus_tp = focus_timepoints.get(timepoints_label)
-        if not focus_tp:
-            raise ValueError(f"No focus timepoint defined for {timepoints_label}")
-        
-        # The focus is the derived timepoint
-        if focus_tp == timepoint1:
-            derived_tp, ancestral_tp = timepoint1, timepoint2
-        else:
-            derived_tp, ancestral_tp = timepoint2, timepoint1
-    else:
-        raise ValueError(f"dN/dS analysis requires longitudinal data with two timepoints, got: {timepoints_label}")
-    
-    # Parse groups
-    group1, group2 = groups_label.split("_")
-    
-    # Filter metadata for relevant samples
-    filtered_df = metadata_df[
-        metadata_df["group"].isin([group1, group2]) &
-        metadata_df["time"].isin([ancestral_tp, derived_tp])
+    if DATA_TYPE != "longitudinal":
+        raise ValueError(
+            "dN/dS needs longitudinal data with two timepoints, "
+            f"got data_type {DATA_TYPE!r} and timepoints {timepoints_label!r}"
+        )
+    # Earlier first: the earlier sample is the ancestral state, the later one
+    # (the comparison's focus) the derived state.
+    ancestral_tp, derived_tp = comparison_timepoints(timepoints_label)
+
+    metadata_df = pd.read_csv(config["input"]["metadata_path"], sep="\t", dtype=str)
+    of_group = metadata_df[
+        (metadata_df["group"] == str(group))
+        & metadata_df["time"].isin([ancestral_tp, derived_tp])
     ]
-    
-    # Group by subject and timepoint to validate sample counts
-    subject_timepoint_counts = filtered_df.groupby(["subjectID", "time"]).size()
-    
-    # Validate exactly 2 samples per subject-timepoint
-    for (subject, tp), count in subject_timepoint_counts.items():
+
+    # One sample per mouse and timepoint, or stop.
+    counts = of_group.groupby(["subjectID", "time"]).size()
+    for (subject, timepoint), count in counts.items():
         if count != 1:
             raise ValueError(
-                f"Expected exactly 1 sample for subject {subject} at timepoint {tp}, "
-                f"but found {count} samples"
+                f"Expected exactly 1 sample for subject {subject} at timepoint "
+                f"{timepoint}, but found {count} samples"
             )
-    
-    # Build sample pairs
+
+    # sample id of each mouse at each timepoint; a mouse missing either one
+    # is not a pair and is left out.
+    sample_of = of_group.set_index(["subjectID", "time"])["sample_id"]
     sample_pairs = []
-    subjects = filtered_df["subjectID"].unique()
-    
-    for subject in subjects:
-        subject_df = filtered_df[filtered_df["subjectID"] == subject]
-        
-        # Get ancestral and derived samples
-        ancestral_samples = subject_df[subject_df["time"] == ancestral_tp]["sample_id"].tolist()
-        derived_samples = subject_df[subject_df["time"] == derived_tp]["sample_id"].tolist()
-        
-        if len(ancestral_samples) == 1 and len(derived_samples) == 1:
-            sample_pairs.append((subject, ancestral_samples[0], derived_samples[0]))
-        else:
-            # logger.warning(
-            #     f"Skipping subject {subject}: found {len(ancestral_samples)} ancestral "
-            #     f"and {len(derived_samples)} derived samples"
-            # )
-            pass
-    
+    for subject in sorted(of_group["subjectID"].dropna().unique()):
+        if (subject, ancestral_tp) in sample_of.index and (
+            subject,
+            derived_tp,
+        ) in sample_of.index:
+            sample_pairs.append(
+                (
+                    subject,
+                    sample_of[(subject, ancestral_tp)],
+                    sample_of[(subject, derived_tp)],
+                )
+            )
     return sample_pairs
 
 
