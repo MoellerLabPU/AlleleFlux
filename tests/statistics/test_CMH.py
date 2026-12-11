@@ -515,7 +515,7 @@ class TestStatusAndStop:
             for timepoint in ("pre", "post")
         ]
         combined = cmh_module.combine_results_or_stop(per_timepoint)
-        assert combined["time"].tolist() == ["pre", "post"]
+        assert combined["timepoint_analyzed"].tolist() == ["pre", "post"]
         assert combined["status_CMH"].tolist() == ["ok", "ok"]
         assert combined["p_value_CMH"].notna().all()
 
@@ -608,3 +608,48 @@ def test_new_rule_never_changes_a_p_value_r_already_gave(
     assert same + changed == tables
     # The check is not empty: the new rule does change some tables.
     assert changed > 0
+
+
+# --- The two columns that say which group / timepoint a row is about ---------
+
+
+def test_table_carries_group_and_timepoint_columns():
+    # Every CMH table has `group_analyzed` and `timepoint_analyzed` right after
+    # the site's identifiers, as text, in all three modes.  The old names
+    # (`time`, `analyzed_group`) are gone.
+    site = _site_from_counts(SITE_B)
+    first_columns = [
+        "mag_id",
+        "contig",
+        "gene_id",
+        "position",
+        "group_analyzed",
+        "timepoint_analyzed",
+    ]
+
+    # 1. Between groups, longitudinal data: one call per timepoint.
+    at_pre = run_cmh_tests(site, "MAG1", cpus=1, min_sample_num=7, timepoint="pre")
+    assert list(at_pre.columns)[:6] == first_columns
+    assert at_pre["group_analyzed"].tolist() == [""]
+    assert at_pre["timepoint_analyzed"].tolist() == ["pre"]
+
+    # 2. Between groups, one timepoint in the whole run: both empty.
+    single = run_cmh_tests(site, "MAG1", cpus=1, min_sample_num=7)
+    assert list(single.columns)[:6] == first_columns
+    assert single["group_analyzed"].tolist() == [""]
+    assert single["timepoint_analyzed"].tolist() == [""]
+
+    # 3. Across time, inside one group: the two timepoints play the two groups.
+    across_input = site.assign(
+        time=site["group"].map({"control": "pre", "fat": "post"}), group="fat"
+    )
+    across = cmh_module.run_cmh_tests_across_time(
+        across_input, "MAG1", cpus=1, min_sample_num=7, group_to_analyze="fat"
+    )
+    assert list(across.columns)[:6] == first_columns
+    assert across["group_analyzed"].tolist() == ["fat"]
+    assert across["timepoint_analyzed"].tolist() == [""]
+
+    for table in (at_pre, single, across):
+        assert "time" not in table.columns
+        assert "analyzed_group" not in table.columns

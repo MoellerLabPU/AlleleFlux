@@ -151,6 +151,8 @@ alleleflux-dnds-from-timepoints \
 | `--mag_ids` | Optional: restrict the job to these genomes (default: every genome with a significant site) |
 | `--cpus` | Genomes worked on at the same time |
 
+The summary table also has a `timepoint_analyzed` column: it is filled only for the between-groups CMH test on longitudinal data, where each site has one row per timepoint and `group_analyzed` is empty (see [Output Files Reference](../reference/outputs.md)). For that test a site is used when at least one of its two rows passes the cutoff.
+
 ### A Group Shared by Several Comparisons
 
 Give every table that holds the group's rows; the sites are united.

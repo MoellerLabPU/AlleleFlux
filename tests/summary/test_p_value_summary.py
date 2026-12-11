@@ -26,6 +26,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
+import pytest
 from statsmodels.stats.multitest import multipletests
 
 from alleleflux.scripts.summary.p_value_summary import (
@@ -80,6 +81,9 @@ class TestProcessResultsFile(unittest.TestCase):
                 "contig": ["contig1", "contig1", "contig2"],
                 "position": [100, 200, 300],
                 "gene_id": ["gene1", "gene1", "gene2"],
+                # Every test table says which group / timepoint a row is about.
+                "group_analyzed": "",
+                "timepoint_analyzed": "",
                 "p_value_test1": [0.01, 0.05, 0.001],
                 "p_value_test2": [0.02, 0.08, 0.003],
                 # One label column per sub-test, as every test step now writes.
@@ -126,6 +130,9 @@ class TestProcessResultsFile(unittest.TestCase):
                 "contig": ["contig1"],
                 "position": [100],
                 "gene_id": ["gene1"],
+                # Every test table says which group / timepoint a row is about.
+                "group_analyzed": "",
+                "timepoint_analyzed": "",
                 "other_column": ["A"],
             }
         )
@@ -141,31 +148,27 @@ class TestProcessResultsFile(unittest.TestCase):
             result = process_results_file(test_file, "lmm", "pre_post")
             self.assertEqual(result, {})
 
-    def test_process_results_file_cmh_with_time_column(self):
-        """Test CMH processing assigns group_analyzed from 'time' column when present."""
+    def test_cmh_between_groups_timepoint_goes_to_timepoint_analyzed(self):
+        """A between-group CMH row's timepoint lands in timepoint_analyzed, and
+        group_analyzed stays empty (it used to receive the timepoint)."""
         cmh_df = pd.DataFrame(
             {
                 "mag_id": ["MAG002", "MAG002", "MAG002"],
                 "contig": ["c1", "c1", "c2"],
-                "position": [10, 20, 30],
+                "position": [10, 10, 30],
                 "gene_id": ["g1", "g1", "g2"],
-                "time": ["t0", "t1", "t2"],
-                "p_value_testA": [0.05, 0.01, 0.2],
-                "status_testA": ["ok", "ok", "ok"],
+                "group_analyzed": "",
+                "timepoint_analyzed": ["t0", "t1", "t1"],
+                "p_value_CMH": [0.05, 0.01, 0.2],
+                "status_CMH": ["ok", "ok", "ok"],
             }
         )
-        test_file = self.temp_path / "MAG002_cmh_results.tsv.gz"
+        test_file = self.temp_path / "MAG002_cmh.tsv.gz"
         cmh_df.to_csv(test_file, sep="\t", compression="gzip", index=False)
 
-        result = process_results_file(test_file, "cmh", "pre_post")
-        expected_key = "cmh_pre_post"
-        self.assertIn(expected_key, result)
-        df = result[expected_key]
-        self.assertIn("group_analyzed", df.columns)
-        # Ensure group_analyzed matches the original time column values
-        # Because p_value columns collapse into min_p_value and rows replicate across sub-tests,
-        # we check that the set of values equals the expected set.
-        self.assertSetEqual(set(df["group_analyzed"].unique()), {"t0", "t1", "t2"})
+        df = process_results_file(test_file, "cmh", "pre_post")["cmh_pre_post"]
+        self.assertEqual(list(df["group_analyzed"]), ["", "", ""])
+        self.assertEqual(list(df["timepoint_analyzed"]), ["t0", "t1", "t1"])
 
     def test_empty_p_value_raises_and_names_the_sites(self):
         """An empty p-value never passes silently: the step stops and lists the sites."""
@@ -175,6 +178,9 @@ class TestProcessResultsFile(unittest.TestCase):
                 "contig": ["c1", "c1", "c9"],
                 "position": [1, 2, 77],
                 "gene_id": ["g1", "g2", "g3"],
+                # Every test table says which group / timepoint a row is about.
+                "group_analyzed": "",
+                "timepoint_analyzed": "",
                 # Row 2: both bases empty.  Row 3: one base empty (still refused).
                 "A_p_value_LMM": [0.05, None, 0.2],
                 "T_p_value_LMM": [0.10, None, None],
@@ -229,6 +235,9 @@ class TestProcessResultsFile(unittest.TestCase):
                 "contig": ["c1", "c1", "c2"],
                 "position": [10, 20, 30],
                 "gene_id": ["g1", "g1", "g2"],
+                # Every test table says which group / timepoint a row is about.
+                "group_analyzed": "",
+                "timepoint_analyzed": "",
                 "A_p_value_tTest": [0.04, 1.0, 0.0],
                 "T_p_value_tTest": [0.30, 1.0, 0.5],
                 "A_p_value_Wilcoxon": [0.06, 1.0, 0.02],
@@ -262,6 +271,9 @@ class TestProcessResultsFile(unittest.TestCase):
                 "contig": ["c1", "c1"],
                 "position": [10, 20],
                 "gene_id": ["g1", "g1"],
+                # Every test table says which group / timepoint a row is about.
+                "group_analyzed": "fat",
+                "timepoint_analyzed": "",
                 "A_frequency_p_value_tTest_fat": [0.04, 1.0],
                 "A_frequency_p_value_Wilcoxon_fat": [0.05, 1.0],
                 "status_tTest_fat": ["ok", "flat"],
@@ -351,6 +363,9 @@ class TestOutputFilenameIncludesGroups(unittest.TestCase):
                 "contig": ["c1", "c1"],
                 "position": [100, 200],
                 "gene_id": ["g1", "g1"],
+                # Every test table says which group / timepoint a row is about.
+                "group_analyzed": "",
+                "timepoint_analyzed": "",
                 "p_value_tTest": [0.01, 0.5],
                 "status_tTest": ["ok", "ok"],
             }
@@ -413,6 +428,9 @@ class TestWrittenSummaryTable(unittest.TestCase):
                 "contig": ["c1"] * 5,
                 "position": [100, 200, 300, 400, 500],
                 "gene_id": ["g1"] * 5,
+                # Every test table says which group / timepoint a row is about.
+                "group_analyzed": "",
+                "timepoint_analyzed": "",
                 "A_frequency_p_value_tTest": [0.001, 0.02, 0.5, 1.0, 0.0],
                 "T_frequency_p_value_tTest": [0.9, 0.6, 0.03, 1.0, 1.0],
                 "status_tTest": ["ok", "ok", "ok", "flat", "zero_spread"],
@@ -502,3 +520,173 @@ class TestFdrCorrection(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------
+# The two columns that say which group / timepoint a row is about
+# ---------------------------------------------------------------------------
+
+SUMMARY_COLUMNS = [
+    "period",
+    "mag_id",
+    "contig",
+    "position",
+    "gene_id",
+    "test_type",
+    "group_analyzed",
+    "timepoint_analyzed",
+    "min_p_value",
+    "source_file",
+    "q_value",
+    "p_value_status",
+]
+
+
+def _test_table(group_analyzed, timepoint_analyzed, p_column, p_values, status_column):
+    """A minimal test table: one p-value column, one label column, and the two
+    columns under test (a scalar is repeated on every row)."""
+    n = len(p_values)
+    return pd.DataFrame(
+        {
+            "contig": ["c1"] * n,
+            "position": list(range(10, 10 * (n + 1), 10)),
+            "gene_id": ["g1"] * n,
+            "group_analyzed": group_analyzed,
+            "timepoint_analyzed": timepoint_analyzed,
+            p_column: p_values,
+            status_column: ["ok"] * n,
+        }
+    )
+
+
+def _write(table, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    table.to_csv(path, sep="\t", compression="gzip", index=False)
+    return path
+
+
+def _run_summary(tmp_path, test_type, folder, file_name, table):
+    """Run the whole summary step on one test table; return the written table
+    with empty cells read back as "" (not NaN)."""
+    from alleleflux.scripts.summary import p_value_summary as pvs
+
+    _write(table, tmp_path / "significance_tests" / folder / file_name)
+    outdir = tmp_path / "out"
+    argv = [
+        "alleleflux-p-value-summary",
+        "--input-dir",
+        str(tmp_path / "significance_tests"),
+        "--timepoints",
+        "pre_post",
+        "--groups",
+        "fat_control",
+        "--test-types",
+        test_type,
+        "--outdir",
+        str(outdir),
+    ]
+    with patch("sys.argv", argv):
+        pvs.main()
+    (written,) = outdir.glob("*.tsv")
+    return pd.read_csv(written, sep="\t", keep_default_na=False)
+
+
+def test_within_group_tests_fill_group_analyzed(tmp_path):
+    # Across time inside a group (CMH and mixed model): the group, no timepoint.
+    for test_type, file_name, p_column, status_column in (
+        (
+            "cmh_across_time",
+            "MAG1_cmh_across_time_fat.tsv.gz",
+            "p_value_CMH",
+            "status_CMH",
+        ),
+        (
+            "lmm_across_time",
+            "MAG1_lmm_across_time_fat.tsv.gz",
+            "A_p_value_LMM",
+            "status_LMM",
+        ),
+    ):
+        table = _test_table("fat", "", p_column, [0.04, 0.5], status_column)
+        path = _write(table, tmp_path / test_type / file_name)
+        out = process_results_file(path, test_type, "pre_post")[f"{test_type}_pre_post"]
+        assert list(out["group_analyzed"]) == ["fat", "fat"], test_type
+        assert list(out["timepoint_analyzed"]) == ["", ""], test_type
+
+
+def test_between_group_tests_have_both_columns_empty(tmp_path):
+    table = _test_table("", "", "A_p_value_tTest", [0.04, 0.5], "status_tTest")
+    path = _write(table, tmp_path / "MAG1_two_sample_paired.tsv.gz")
+    out = process_results_file(path, "two_sample_paired", "pre_post")[
+        "two_sample_paired_pre_post"
+    ]
+    # Present, and the empty string (never NaN: NaN rows vanish from a groupby).
+    assert list(out["group_analyzed"]) == ["", ""]
+    assert list(out["timepoint_analyzed"]) == ["", ""]
+
+
+@pytest.mark.parametrize("missing", ["group_analyzed", "timepoint_analyzed"])
+def test_missing_group_column_raises(tmp_path, missing):
+    table = _test_table("", "", "A_p_value_tTest", [0.04, 0.5], "status_tTest")
+    path = _write(
+        table.drop(columns=[missing]), tmp_path / "MAG1_two_sample_paired.tsv.gz"
+    )
+    with pytest.raises(ValueError) as error:
+        process_results_file(path, "two_sample_paired", "pre_post")
+    assert missing in str(error.value)
+    assert "MAG1_two_sample_paired.tsv.gz" in str(error.value)
+
+
+def test_one_group_table_must_agree_with_its_column_names(tmp_path):
+    # The one-group test names its group twice: inside the p-value column names
+    # (..._tTest_fat) and in group_analyzed.  They must say the same thing.
+    table = _test_table(
+        "control", "", "A_frequency_p_value_tTest_fat", [0.04, 0.5], "status_tTest_fat"
+    )
+    path = _write(table, tmp_path / "MAG1_single_sample_fat.tsv.gz")
+    with pytest.raises(ValueError, match="fat.*control|control.*fat"):
+        process_results_file(path, "single_sample", "pre_post")
+
+
+def test_numeric_looking_names_stay_text(tmp_path):
+    # Groups and timepoints named with digits (20, 40) must come out as "20",
+    # never 20.0 or a number that no longer matches the sample sheet.
+    table = _test_table("", ["20", "40"], "p_value_CMH", [0.04, 0.5], "status_CMH")
+    path = _write(table, tmp_path / "MAG1_cmh.tsv.gz")
+    out = process_results_file(path, "cmh", "pre_post")["cmh_pre_post"]
+    assert list(out["timepoint_analyzed"]) == ["20", "40"]
+
+
+def test_written_table_has_the_columns_in_order(tmp_path):
+    table = _test_table("", "", "A_p_value_tTest", [0.04, 0.5], "status_tTest")
+    out = _run_summary(
+        tmp_path,
+        "two_sample_unpaired",
+        "two_sample_unpaired_pre_post-fat_control",
+        "MAG1_two_sample_unpaired.tsv.gz",
+        table,
+    )
+    assert list(out.columns) == SUMMARY_COLUMNS
+    assert list(out["group_analyzed"]) == ["", ""]
+    assert list(out["timepoint_analyzed"]) == ["", ""]
+
+
+def test_q_values_match_the_old_families(tmp_path):
+    # Between-group CMH on longitudinal data: one row per site and timepoint.
+    # The correction was, and stays, separate per timepoint (the timepoint used to
+    # sit in group_analyzed; it now sits in timepoint_analyzed).
+    p_pre, p_post = [0.001, 0.02, 0.03, 0.5], [0.04, 0.0005, 0.9, 0.2]
+    table = _test_table(
+        "", ["pre"] * 4 + ["post"] * 4, "p_value_CMH", p_pre + p_post, "status_CMH"
+    )
+    table["position"] = [10, 20, 30, 40] * 2
+    out = _run_summary(
+        tmp_path, "cmh", "cmh_pre_post-fat_control", "MAG1_cmh.tsv.gz", table
+    )
+    for timepoint, p_values in (("pre", p_pre), ("post", p_post)):
+        rows = out[out["timepoint_analyzed"] == timepoint].sort_values("position")
+        expected = multipletests(p_values, method="fdr_bh", alpha=0.05)[1]
+        assert list(rows["min_p_value"]) == p_values
+        for got, want in zip(rows["q_value"], expected):
+            assert got == pytest.approx(want, abs=1e-12)
+    assert set(out["group_analyzed"]) == {""}

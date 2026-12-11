@@ -797,6 +797,61 @@ def process_single_mag(
     return result
 
 
+# The two name columns of a p-value summary table: the group, or the timepoint, a
+# row's test was run on ("" when the test is not about one group / one timepoint).
+NAME_COLUMNS = ("group_analyzed", "timepoint_analyzed")
+
+
+def load_significant_sites(path) -> pd.DataFrame:
+    """Read a p-value summary table, with its two name columns as text.
+
+    ``group_analyzed`` and ``timepoint_analyzed`` hold names, never numbers: a
+    timepoint called "20" must stay the text "20", and an empty cell must be the
+    empty string (pandas reads it as missing).  Every other column is read as
+    pandas sees fit.
+
+    Example: a between-groups CMH table with timepoints "20" and "40" comes back
+    with ``timepoint_analyzed`` = "20" / "40" and ``group_analyzed`` = "".
+    """
+    # ``dtype`` ignores a name that is not a column of the file.
+    sites = pd.read_csv(path, sep="\t", dtype={col: str for col in NAME_COLUMNS})
+    for col in NAME_COLUMNS:
+        if col in sites.columns:
+            sites[col] = sites[col].fillna("").astype(str)
+    return sites
+
+
+def keep_rows_named(sites: pd.DataFrame, column: str, wanted: str) -> pd.DataFrame:
+    """Keep the rows of ``sites`` whose ``column`` equals the name ``wanted``.
+
+    Used for ``--group_analyzed`` (one group's rows of a within-group test) and
+    ``--timepoint_analyzed`` (one timepoint's rows of a between-groups CMH table,
+    which holds every site once per timepoint).
+
+    Raises:
+        ValueError: the table has no such column, or no row carries the name.
+            A filter that was asked for is never ignored.
+
+    Example: rows (site 10, "pre"), (site 10, "post"), (site 20, "post") with
+    ``column="timepoint_analyzed"``, ``wanted="post"`` -> the two "post" rows.
+    """
+    if column not in sites.columns:
+        raise ValueError(
+            f"Cannot filter on '{column}' = '{wanted}': the significant-sites table has "
+            f"no '{column}' column. Columns found: {list(sites.columns)}"
+        )
+    kept = sites[sites[column].astype(str) == str(wanted)].copy()
+    logger.info(
+        f"Filtered by {column} '{wanted}': {len(kept):,}/{len(sites):,} sites remain"
+    )
+    if kept.empty:
+        raise ValueError(
+            f"No sites found for {column} '{wanted}'. "
+            f"Names in the table: {sorted(sites[column].astype(str).unique())}"
+        )
+    return kept
+
+
 def main():
     """Main function for terminal nucleotide analysis CLI."""
     # Parse arguments first to get log level
@@ -904,7 +959,22 @@ def main():
 
     parser.add_argument(
         "--group_analyzed",
-        help="Optional group name to filter significant sites by the 'group_analyzed' column if present",
+        help=(
+            "Optional group name: keep only the significant sites whose "
+            "'group_analyzed' column holds it (the group of a within-group test)."
+        ),
+        type=str,
+        default=None,
+        metavar="string",
+    )
+
+    parser.add_argument(
+        "--timepoint_analyzed",
+        help=(
+            "Optional timepoint name: keep only the significant sites whose "
+            "'timepoint_analyzed' column holds it. A between-groups CMH table of a "
+            "two-timepoint run lists every site once per timepoint; use this to pick one."
+        ),
         type=str,
         default=None,
         metavar="string",
@@ -948,7 +1018,7 @@ def main():
 
     # Load significant sites
     logger.info("Loading significant sites table")
-    significant_sites = pd.read_csv(args.significant_sites, sep="\t")
+    significant_sites = load_significant_sites(args.significant_sites)
 
     if significant_sites.empty:
         raise ValueError("Significant sites file is empty")
@@ -996,24 +1066,16 @@ def main():
                 f"test_type column not found in significant_sites file. Ignoring --test_type filter."
             )
 
-    # Filter by group_analyzed if specified
+    # Narrow to one group and/or one timepoint if asked.  A filter that cannot be
+    # applied (column missing, or no row left) stops the step; it is never ignored.
     if args.group_analyzed:
-        if "group_analyzed" in significant_sites.columns:
-            initial_count = len(significant_sites)
-            significant_sites = significant_sites[
-                significant_sites["group_analyzed"] == args.group_analyzed
-            ].copy()
-            logger.info(
-                f"Filtered by group_analyzed '{args.group_analyzed}': {len(significant_sites)}/{initial_count} sites remain"
-            )
-            if significant_sites.empty:
-                raise ValueError(
-                    f"No sites found for group_analyzed '{args.group_analyzed}'"
-                )
-        else:
-            logger.warning(
-                f"group_analyzed column not found in significant_sites file. Ignoring --group_analyzed filter."
-            )
+        significant_sites = keep_rows_named(
+            significant_sites, "group_analyzed", args.group_analyzed
+        )
+    if args.timepoint_analyzed:
+        significant_sites = keep_rows_named(
+            significant_sites, "timepoint_analyzed", args.timepoint_analyzed
+        )
 
     # Get matching samples from metadata
     terminal_samples = get_terminal_samples(args.metadata, args.group, args.timepoint)

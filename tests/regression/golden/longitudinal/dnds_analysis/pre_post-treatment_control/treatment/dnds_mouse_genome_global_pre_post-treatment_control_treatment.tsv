@@ -1,0 +1,9 @@
+subjectID	replicate	mag_id	status	n_codon_events	total_frac_ns	total_frac_s	global_potential_NS_sites	global_potential_S_sites	global_dN	global_dS	global_dN_dS_ratio	strain_background
+subj5	A	MAG_001	analysed	0								stable
+subj5	A	MAG_002	analysed	0								stable
+subj6	B	MAG_001	analysed	0								stable
+subj6	B	MAG_002	analysed	0								stable
+subj7	C	MAG_001	analysed	0								stable
+subj7	C	MAG_002	analysed	0								stable
+subj8	D	MAG_001	analysed	0								strain_replacement+dominant_strain_change
+subj8	D	MAG_002	analysed	0								strain_replacement+dominant_strain_change

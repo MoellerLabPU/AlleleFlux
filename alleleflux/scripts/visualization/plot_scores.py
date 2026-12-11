@@ -315,6 +315,7 @@ def paint_the_scoreboard(args: argparse.Namespace) -> list[str]:
         dtype={
             "mag_id": str,
             "group_analyzed": str,
+            "timepoint_analyzed": str,
             "test_type": str,
             "comparison": str,
         },

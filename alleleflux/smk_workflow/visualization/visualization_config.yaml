@@ -64,7 +64,8 @@ analysis_params:
   p_value_column: "q_value" # Column to use for significance filtering ('min_p_value' or 'q_value')
   p_value_threshold: 0.05   # Threshold for significance
   test_type: "two_sample_paired_tTest" # Statistical test used to generate p-values
-  # group_analyzed: "optional_group_name" # Optional: Filter by 'group_analyzed' column if present
+  # group_analyzed: "optional_group_name" # Optional: keep only the sites whose 'group_analyzed' column holds this group (within-group tests)
+  # timepoint_analyzed: "optional_timepoint_name" # Optional: keep only the sites whose 'timepoint_analyzed' column holds this timepoint (CMH between groups lists every site once per timepoint)
   
   # Optional: Initial timepoint for frequency change analysis
   # When provided, enables calculation of terminal nucleotide based on greatest

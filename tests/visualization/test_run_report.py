@@ -162,6 +162,8 @@ def make_run(root, reuse=None, data_type="longitudinal"):
                 "comparison": CMP,
                 "test_type": t,
                 "group_analyzed": g,
+                # none of these cells is a between-groups CMH: no timepoint
+                "timepoint_analyzed": None,
                 "mag_id": m,
                 "n_sig_q": int(q < 0.05),
                 "min_q_value": q,
@@ -241,6 +243,70 @@ class TestTables(unittest.TestCase):
         self.assertEqual(row.pct_significant, 66.7)
         self.assertNotIn("median_pct_sig_q", t.columns)
         self.assertEqual(int(t.loc[("two_sample_paired_tTest", "")].n_significant), 0)
+        # no cell here is a between-groups CMH: the timepoint is empty everywhere
+        self.assertEqual(set(t["timepoint_analyzed"]), {""})
+
+    def test_cell_significance_keeps_cmh_timepoints_apart(self):
+        """A between-groups CMH has one cell per timepoint; they are never pooled.
+
+        "pre": M1 min q 0.001, M2 min q 0.2 -> tested 2, significant 1, 50 %
+        "end": M1 min q 0.2,   M2 min q 0.3 -> tested 2, significant 0,  0 %
+        """
+        cs = pd.DataFrame(
+            [
+                {
+                    "comparison": CMP,
+                    "test_type": "CMH",
+                    "group_analyzed": None,
+                    "timepoint_analyzed": timepoint,
+                    "mag_id": mag,
+                    "min_q_value": q,
+                }
+                for timepoint, mag, q in (
+                    ("pre", "M1", 0.001),
+                    ("pre", "M2", 0.2),
+                    ("end", "M1", 0.2),
+                    ("end", "M2", 0.3),
+                )
+            ]
+        )
+        t = cell_significance(cs, CMP, 0.05)
+        self.assertEqual(
+            list(t.columns),
+            [
+                "test_type",
+                "group_analyzed",
+                "timepoint_analyzed",
+                "n_tested",
+                "n_significant",
+                "pct_significant",
+            ],
+        )
+        self.assertEqual(set(t["group_analyzed"]), {""})
+        t = t.set_index("timepoint_analyzed")
+        self.assertEqual(sorted(t.index), ["end", "pre"])
+        self.assertEqual(
+            (int(t.loc["pre"].n_tested), int(t.loc["pre"].n_significant)), (2, 1)
+        )
+        self.assertEqual(t.loc["pre"].pct_significant, 50.0)
+        self.assertEqual(
+            (int(t.loc["end"].n_tested), int(t.loc["end"].n_significant)), (2, 0)
+        )
+
+    def test_cell_significance_without_timepoint_column_raises(self):
+        cs = pd.DataFrame(
+            [
+                {
+                    "comparison": CMP,
+                    "test_type": "CMH",
+                    "group_analyzed": None,
+                    "mag_id": "M1",
+                    "min_q_value": 0.01,
+                }
+            ]
+        )
+        with self.assertRaisesRegex(ValueError, "timepoint_analyzed"):
+            cell_significance(cs, CMP, 0.05)
 
     def test_sample_counts(self):
         t = sample_counts(self.sheet)
@@ -339,6 +405,7 @@ class TestRender(unittest.TestCase):
                             {
                                 "test_type": "single_sample_tTest",
                                 "group_analyzed": "treatment",
+                                "timepoint_analyzed": "",
                                 "n_tested": 3,
                                 "n_significant": 2,
                                 "pct_significant": 66.7,
@@ -370,6 +437,25 @@ class TestRender(unittest.TestCase):
         self.assertIn("data:image/png;base64,", html)
         self.assertIn("<td>66.7", html)
         self.assertNotIn("<script", html)
+
+    def test_significance_table_prints_the_timepoint_in_its_own_column(self):
+        ctx = self._ctx()
+        ctx["comparisons"][0]["significance"] = pd.DataFrame(
+            [
+                {
+                    "test_type": "CMH",
+                    "group_analyzed": "",
+                    "timepoint_analyzed": "end",
+                    "n_tested": 4,
+                    "n_significant": 1,
+                    "pct_significant": 25.0,
+                }
+            ]
+        )
+        html = render_report(ctx)
+        self.assertIn("<th>group</th><th>timepoint</th>", html)
+        # test type, an empty group cell, then the timepoint
+        self.assertIn("<td>CMH</td><td></td><td>end</td>", html)
 
     def test_missing_sections_are_announced_not_fatal(self):
         html = render_report(self._ctx())

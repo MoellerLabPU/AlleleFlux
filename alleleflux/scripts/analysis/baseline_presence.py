@@ -388,7 +388,7 @@ def load_significant_sites(
     ----------
     path
         The summary TSV (``period, mag_id, contig, position, gene_id, test_type,
-        [group_analyzed,] min_p_value, source_file, q_value``).
+        group_analyzed, timepoint_analyzed, min_p_value, source_file, q_value``).
     test_type
         The exact ``test_type`` string to keep, as the summary spells it
         (``two_sample_paired_Wilcoxon``, ``LMM_abs``, ...).  Required; a name
@@ -400,8 +400,24 @@ def load_significant_sites(
     Returns
     -------
     One row per site with ``gene_id`` stripped (real files carry a trailing
-    space) and ``group_analyzed`` present ("" for two-sample tests, which have
-    no such column).  Raises if the test_type never occurs in the file.
+    space).  ``group_analyzed`` and ``timepoint_analyzed`` are text; an empty
+    cell is the empty string ("" for a between-group test, which is about no
+    single group).
+
+    Raises
+    ------
+    ValueError
+        * the table has no ``group_analyzed`` or no ``timepoint_analyzed``
+          column (every summary table carries both);
+        * the test_type never occurs in the file;
+        * a kept row has a timepoint in ``timepoint_analyzed``.  That is a
+          between-groups CMH table, which lists every site once per timepoint:
+          two rows of one site with the same (empty) group.  This step follows
+          one row per site and group, so the table is refused.
+
+    Example: a two-sample paired table with sites 10 (q 0.01), 20 (q 0.06) and
+    30 (q 0.5), asked for ``q_value <= 0.05`` -> one row, site 10, with
+    ``group_analyzed == ""`` and ``timepoint_analyzed == ""``.
     """
     df = pd.read_csv(
         path,
@@ -410,10 +426,20 @@ def load_significant_sites(
             "mag_id": str,
             "contig": str,
             "gene_id": str,
+            # names, never numbers: a group or timepoint called "20" stays "20"
             "group_analyzed": str,
+            "timepoint_analyzed": str,
             "source_file": str,
         },
     )
+    missing = [
+        c for c in ("group_analyzed", "timepoint_analyzed") if c not in df.columns
+    ]
+    if missing:
+        raise ValueError(
+            f"{path} has no {missing} column(s); every p_value_summary table carries "
+            f"'group_analyzed' and 'timepoint_analyzed'. Columns found: {list(df.columns)}"
+        )
     present = df["test_type"].unique().tolist()
     if not test_type or test_type not in present:
         raise ValueError(
@@ -422,9 +448,20 @@ def load_significant_sites(
     df = df[df["test_type"] == test_type]
     df = df[df[threshold_column] <= threshold].copy()
     df["gene_id"] = df["gene_id"].fillna("").str.strip()
-    if "group_analyzed" not in df.columns:
-        df["group_analyzed"] = ""
+    # an empty cell is read as missing; it becomes the empty string again
     df["group_analyzed"] = df["group_analyzed"].fillna("")
+    df["timepoint_analyzed"] = df["timepoint_analyzed"].fillna("")
+    # A filled timepoint means a between-groups CMH table: every site twice
+    # (once per timepoint) under one empty group.  The site key of this step
+    # (SITE_KEYS) has no timepoint, so the two rows would merge into one site.
+    timepoints_here = sorted(set(df["timepoint_analyzed"]) - {""})
+    if timepoints_here:
+        raise ValueError(
+            f"{path}: the {test_type} rows carry a timepoint in 'timepoint_analyzed' "
+            f"({timepoints_here}), so each site is listed once per timepoint. "
+            f"Baseline presence follows one row per site and group and cannot use "
+            f"this table."
+        )
     df["position"] = df["position"].astype(np.int64)
     logger.info(
         f"{len(df):,} {test_type} sites at {threshold_column} <= {threshold} across {df['mag_id'].nunique()} MAGs"
@@ -466,11 +503,11 @@ def candidate_alleles(
     ----------
     sites
         Rows of ``load_significant_sites`` for ONE MAG (``contig, position,
-        min_p_value, group_analyzed``).
+        gene_id, min_p_value, group_analyzed, timepoint_analyzed``).
     source
-        That MAG's test file: ``contig, position`` plus
-        ``{B}_frequency_p_value_tTest`` (two-sample) or
-        ``{B}_frequency_p_value_tTest_{group}`` (single-sample, per group).
+        That MAG's test file: ``contig, position, gene_id, group_analyzed,
+        timepoint_analyzed`` plus ``{B}_frequency_p_value_tTest`` (two-sample)
+        or ``{B}_frequency_p_value_tTest_{group}`` (single-sample, per group).
     column_of
         ``allele_p_column(family, test_type)``: maps (base, group_analyzed) to
         the source column holding that base's p-value.
@@ -484,9 +521,11 @@ def candidate_alleles(
     -------
     ``sites`` expanded to one row per (site, allele), plus ``allele`` and
     ``n_candidate_alleles`` (how many bases were kept at that site).  Sites are
-    matched to the source on contig, position AND gene_id (so a gene-annotation
-    disagreement is caught too); any site without a match raises, listing the
-    first few.
+    matched to the source on contig, position, gene_id AND the two name columns
+    ``group_analyzed`` / ``timepoint_analyzed`` (so a gene-annotation
+    disagreement, or a test table of another group, is caught too); any site
+    without a match raises, listing the first few.  A source without one of the
+    two name columns raises.
 
     Examples (two-sample, line 0.0025): A and G at 8.1e-5 and 8.1e-5 + 1e-13,
     C and T at 1.0 -> two rows, A and G, n_candidate_alleles 2.  A 1e-4, C 0.002,
@@ -496,8 +535,22 @@ def candidate_alleles(
     # Normalise the source's gene_id the way load_significant_sites normalised the
     # summary's: both files write a trailing space and NaN for intergenic positions.
     source = source.assign(gene_id=source["gene_id"].fillna("").astype(str).str.strip())
-    keys = ["contig", "position", "gene_id"]
-    # Inner merge on all three keys: every summary row came from this source file,
+    # The test table carries the same two name columns as the summary (the
+    # summary copied them from it).  They join the keys: left out, pandas would
+    # keep both copies under new names (group_analyzed_x / group_analyzed_y).
+    # An empty cell is read from the file as missing, so both sides are compared
+    # as text with "" for empty.
+    name_cols = ["group_analyzed", "timepoint_analyzed"]
+    lacking = [c for c in name_cols if c not in source.columns]
+    if lacking:
+        raise ValueError(
+            f"source file lacks column(s) {lacking}; every test table carries "
+            f"'group_analyzed' and 'timepoint_analyzed'"
+        )
+    source = source.assign(**{c: source[c].fillna("").astype(str) for c in name_cols})
+    sites = sites.assign(**{c: sites[c].fillna("").astype(str) for c in name_cols})
+    keys = ["contig", "position", "gene_id", *name_cols]
+    # Inner merge on all the keys: every summary row came from this source file,
     # so every site MUST match; a shortfall is a broken run and is reported below.
     merged = sites.merge(source, on=keys, how="inner")
     if len(merged) != len(sites):
@@ -1671,7 +1724,13 @@ def chase_the_ancestors(args: argparse.Namespace) -> int:
             source = pd.read_csv(
                 os.path.join(tests_dir, source_file),
                 sep="\t",
-                dtype={"contig": str, "gene_id": str},
+                dtype={
+                    "contig": str,
+                    "gene_id": str,
+                    # names, never numbers: a group called "20" stays "20"
+                    "group_analyzed": str,
+                    "timepoint_analyzed": str,
+                },
             )
             frames.append(
                 candidate_alleles(

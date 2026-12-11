@@ -54,7 +54,8 @@ def perform_paired_tests(func_paired, grouped_df, cpus, num_tests, output_dir, m
     num_tests : number of sites (only for the progress bar).
     output_dir, mag_id : folder and genome name of the output table.
 
-    Output columns, always in this order: contig, gene_id, position, the p-value
+    Output columns, always in this order: contig, gene_id, position,
+    ``group_analyzed`` and ``timepoint_analyzed`` (both empty for a between-group test), the p-value
     columns, the ``status_*`` label columns, num_pairs, notes.
 
     Raises
@@ -85,6 +86,11 @@ def perform_paired_tests(func_paired, grouped_df, cpus, num_tests, output_dir, m
                 "contig": contig,
                 "gene_id": gene_id,
                 "position": position,
+                # Which group / timepoint the row is about (text, always
+                # present; see "group_analyzed and timepoint_analyzed" in the
+                # outputs reference).  A between-group test: both stay empty.
+                "group_analyzed": "",
+                "timepoint_analyzed": "",
                 **p_values,
                 # One label per test saying where the site's smallest p-value
                 # came from ("ok" = the test itself, "flat" = written by rule).

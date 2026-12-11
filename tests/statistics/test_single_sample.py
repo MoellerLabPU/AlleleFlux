@@ -186,3 +186,27 @@ def test_one_replicate_is_never_called_zero_spread():
     _, p_values, statuses, _, _ = _run({"A_frequency": [0.5]}, min_sample_num=1)
     assert math.isnan(p_values[f"A_frequency_p_value_tTest_{GROUP}"])
     assert statuses[f"status_tTest_{GROUP}"] == "unexplained"
+
+
+def test_table_carries_group_and_timepoint_columns(tmp_path):
+    # Every test table says which group and which timepoint a row is about, in
+    # two text columns right after the site's identifiers.  The one-group test
+    # looks at ONE group and at no single timepoint (it tests a change over time).
+    grouped = [(("contig_1", "gene_1", 2), _site({"A_frequency": _EIGHT}))]
+    func = partial(ss.run_one_sample_tests, group=GROUP, min_sample_num=8)
+    ss.perform_one_sample_tests(func, grouped, GROUP, 1, 1, str(tmp_path), "MAG_1")
+    table = pd.read_csv(
+        tmp_path / f"MAG_1_single_sample_{GROUP}.tsv.gz",
+        sep="\t",
+        dtype=str,
+        keep_default_na=False,  # an empty cell must come back as "", not NaN
+    )
+    assert list(table.columns)[:5] == [
+        "contig",
+        "gene_id",
+        "position",
+        "group_analyzed",
+        "timepoint_analyzed",
+    ]
+    assert table["group_analyzed"].tolist() == [GROUP]
+    assert table["timepoint_analyzed"].tolist() == [""]

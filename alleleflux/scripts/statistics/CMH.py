@@ -57,6 +57,7 @@ def process_group(
     group_2_name: str,
     mag_id: str,
     timepoint: Optional[str] = None,
+    group_analyzed: str = "",
 ) -> dict:
     """
     Processes a group of allele count data for a specific gene position and performs the Cochran-Mantel-Haenszel (CMH) test.
@@ -76,7 +77,10 @@ def process_group(
         dict or None:
             - None if the site is not tested (too few replicates in both groups,
               or fewer than two informative bases; see ``prepare_cmh_input``).
-            - Otherwise a dictionary with the site's identifiers, ``num_pairs``,
+            - Otherwise a dictionary with the site's identifiers,
+              ``group_analyzed`` (the group for an across-time test, else ""),
+              ``timepoint_analyzed`` (the row's timepoint for a between-group
+              test on longitudinal data, else ""), ``num_pairs``,
               ``p_value_CMH``, ``status_CMH`` and ``notes``:
 
               ==============================  ===========  ===============  ==========================
@@ -94,6 +98,11 @@ def process_group(
     """
     name, df_group = args  # Unpack the args tuple
     contig, gene_id, position = name  # Extract identifiers
+    # The two columns that say what a row is about, always written as text:
+    #   between groups, longitudinal -> the row's timepoint, no group
+    #   between groups, one timepoint in the run -> both empty
+    #   across time inside a group -> the group, no timepoint
+    timepoint_analyzed = "" if timepoint is None else str(timepoint)
 
     # Prepare the input for CMH test
     pivoted_filtered = prepare_cmh_input(
@@ -117,13 +126,13 @@ def process_group(
             "contig": contig,
             "gene_id": gene_id,
             "position": position,
+            "group_analyzed": group_analyzed,
+            "timepoint_analyzed": timepoint_analyzed,
             "num_pairs": len(pivoted_filtered),
             "p_value_CMH": np.nan,
             "status_CMH": STATUS_UNEXPLAINED,
             "notes": f"RRuntimeError: {str(e).rstrip('\n')}",
         }
-        if timepoint is not None:
-            result["time"] = timepoint
         return result
 
     # R can also answer NaN without raising (0/0 in the two-base formula).  That
@@ -134,13 +143,13 @@ def process_group(
         "contig": contig,
         "gene_id": gene_id,
         "position": position,
+        "group_analyzed": group_analyzed,
+        "timepoint_analyzed": timepoint_analyzed,
         "num_pairs": len(pivoted_filtered),
         "p_value_CMH": cmh_result if r_answered else np.nan,
         "status_CMH": STATUS_OK if r_answered else STATUS_UNEXPLAINED,
         "notes": "" if r_answered else "R returned no p-value",
     }
-    if timepoint is not None:
-        result["time"] = timepoint
     return result
 
 
@@ -486,8 +495,8 @@ def run_cmh_tests_across_time(
         group_to_analyze: The group name to analyze across timepoints
 
     Returns:
-        Optional[pd.DataFrame]: one row per tested site (with the column
-        ``analyzed_group``), None when no site was tested.  A site R refused, or
+        Optional[pd.DataFrame]: one row per tested site (``group_analyzed``
+        holds the group, ``timepoint_analyzed`` is empty), None when no site was tested.  A site R refused, or
         answered NaN for, is IN the table with ``status_CMH`` = ``unexplained``;
         the caller stops the step through ``combine_results_or_stop``.
     """
@@ -523,6 +532,7 @@ def run_cmh_tests_across_time(
             group_2_name=timepoints[1],  # Second timepoint as second "group"
             mag_id=mag_id,
             timepoint=None,  # No single timepoint as we're comparing across time
+            group_analyzed=str(group_to_analyze),  # the one group looked at
         )
         results = [
             res
@@ -542,11 +552,7 @@ def run_cmh_tests_across_time(
 
     # Unanswered sites stay in the table (marked "unexplained"); the caller
     # stops the step through combine_results_or_stop.
-    df_out = pd.DataFrame(results)
-    # Add a column to indicate which group was analyzed across time
-    df_out["analyzed_group"] = group_to_analyze
-
-    return df_out
+    return pd.DataFrame(results)
 
 
 def combine_results_or_stop(all_results: list) -> pd.DataFrame:
@@ -576,9 +582,9 @@ def combine_results_or_stop(all_results: list) -> pd.DataFrame:
         With every site answered, the four rows come back as one table.
     """
     combined_results = pd.concat(all_results, ignore_index=True)
-    # "time" is listed only where the tables have it (longitudinal data).
+    # The timepoint is empty for single-timepoint and across-time tables.
     stop_on_unexplained(
-        combined_results, ["contig", "gene_id", "position", "time"], "CMH"
+        combined_results, ["contig", "gene_id", "position", "timepoint_analyzed"], "CMH"
     )
     return combined_results
 

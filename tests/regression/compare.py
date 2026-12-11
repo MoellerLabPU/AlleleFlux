@@ -159,6 +159,9 @@ def _sort_key_columns(df: pd.DataFrame) -> list[str]:
         "sample_id",
         "group",
         "group_analyzed",
+        # The two timepoints of a between-groups CMH site share every other key
+        # (even the source file), so the timepoint is part of the row's identity.
+        "timepoint_analyzed",
         "time",
         "nucleotide",
         "test",

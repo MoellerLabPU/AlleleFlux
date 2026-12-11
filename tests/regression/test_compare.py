@@ -370,6 +370,68 @@ def test_real_value_diff_among_tied_rows_still_fails(tmp_path):
         compare_tables(a_path, g_path)
 
 
+def test_rows_that_differ_only_in_timepoint_analyzed_match_in_any_order(tmp_path):
+    """The two timepoints of a between-groups CMH site are told apart by
+    ``timepoint_analyzed`` alone.
+
+    Both rows of site c1:14 share genome, contig, position, gene, test type, an
+    EMPTY ``group_analyzed`` and even the source file (one CMH table holds both
+    timepoints).  Without ``timepoint_analyzed`` among the sort keys the two
+    rows tie, a stable sort leaves them in file order, and a file written
+    "post, pre" lines up row-for-row against a reference written "pre, post":
+    p 0.2 against p 0.01 -- a mismatch that is not there.
+    """
+    g = pd.DataFrame(
+        {
+            "mag_id": ["MAG_001"] * 2,
+            "contig": ["c1"] * 2,
+            "position": [14, 14],
+            "gene_id": ["g1"] * 2,
+            "test_type": ["CMH"] * 2,
+            "group_analyzed": ["", ""],
+            "timepoint_analyzed": ["pre", "post"],
+            "source_file": ["MAG_001_cmh.tsv.gz"] * 2,
+            "min_p_value": [0.01, 0.2],
+            "q_value": [0.02, 0.2],
+        }
+    )
+    a = g.iloc[[1, 0]].reset_index(drop=True)  # same rows, the other way round
+    a_path, g_path = tmp_path / "a.tsv", tmp_path / "g.tsv"
+    _write_tsv(a_path, a)
+    _write_tsv(g_path, g)
+    compare_tables(a_path, g_path)
+
+
+def test_real_value_diff_between_timepoint_rows_still_fails(tmp_path):
+    """The new sort key lines the rows up; it must not hide a real change.
+
+    Same two rows, but the "post" p-value is 0.2 in the reference and 0.9 in the
+    table under test: that is a real difference and must be reported.
+    """
+    g = pd.DataFrame(
+        {
+            "mag_id": ["MAG_001"] * 2,
+            "contig": ["c1"] * 2,
+            "position": [14, 14],
+            "gene_id": ["g1"] * 2,
+            "test_type": ["CMH"] * 2,
+            "group_analyzed": ["", ""],
+            "timepoint_analyzed": ["pre", "post"],
+            "source_file": ["MAG_001_cmh.tsv.gz"] * 2,
+            "min_p_value": [0.01, 0.2],
+            "q_value": [0.02, 0.2],
+        }
+    )
+    a = g.copy()
+    a.loc[1, "min_p_value"] = 0.9
+    a = a.iloc[[1, 0]].reset_index(drop=True)
+    a_path, g_path = tmp_path / "a.tsv", tmp_path / "g.tsv"
+    _write_tsv(a_path, a)
+    _write_tsv(g_path, g)
+    with pytest.raises(AssertionError, match="mismatched"):
+        compare_tables(a_path, g_path)
+
+
 def test_include_prefixes_scopes_the_sweep(tmp_path):
     """compare_trees(include_prefixes=...) diffs only the allowlisted subtrees.
 

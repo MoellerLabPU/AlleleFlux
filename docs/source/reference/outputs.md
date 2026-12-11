@@ -217,6 +217,34 @@ A site has up to four bases and one label per test: `zero_spread` if any base ha
 
 The summary table (`p_value_summary/`) copies the label of each row's test into its last column, `p_value_status`. The summary step stops on a test table that has an empty p-value, lacks a label column or holds any other label.
 
+### Which group and timepoint a row is about: `group_analyzed` and `timepoint_analyzed`
+
+Every per-site test table and every summary table has two text columns, always present, directly after `position` (test tables) or `test_type` (summary tables). They say which group, or which timepoint, the row's test was run on. An empty cell means the test is not about one group, or not about one timepoint.
+
+| Test | `group_analyzed` | `timepoint_analyzed` |
+|---|---|---|
+| Single-sample test | the group | empty |
+| LMM across time, CMH across time | the group | empty |
+| CMH between groups, longitudinal data | empty | the row's timepoint |
+| CMH between groups, single-timepoint data | empty | empty |
+| LMM between groups, two-sample paired, two-sample unpaired | empty | empty |
+
+Example. A longitudinal run with timepoints `pre` and `post` and groups `treatment` and `control` gives, for one site:
+
+| Table | Rows for the site | `group_analyzed` | `timepoint_analyzed` |
+|---|---|---|---|
+| Single-sample, `treatment` | 1 | `treatment` | |
+| Two-sample paired | 1 | | |
+| CMH between groups | 2 | | `pre` on one row, `post` on the other |
+
+What follows from this:
+
+- **The two timepoints of a between-groups CMH site are two rows**, told apart only by `timepoint_analyzed`. Keep that column in any grouping or join, or the two rows are taken for one.
+- **The correction families are unchanged.** The summary step corrects p-values within one `test_type`, one `group_analyzed` and one `timepoint_analyzed`, which are the same families as before the timepoint had its own column. q-values do not change.
+- **The names are text.** A group or timepoint called `20` is the text `20`; read both columns as text (`dtype=str` in pandas), or an empty cell next to a number turns `20` into `20.0`.
+- The significant-sites roll-up (`significant_sites_mag_counts_long.tsv`, `significant_sites_mag_cell_stats_long.tsv`, `significant_sites_sig_sites.tsv`) carries both columns, `timepoint_analyzed` directly after `group_analyzed`. The pivot's column labels join comparison, test, group and timepoint with `|` and leave empty parts out, for example `pre_post-treatment_control|CMH|post`.
+- A step that reads one of these tables stops when a column is missing; tables written before the two columns existed are not read.
+
 ### Two-Sample Tests
 
 **Paths:**
@@ -254,7 +282,8 @@ Cochran-Mantel-Haenszel test stratified by replicate/timepoint.
 | ------ | ----------- |
 | `p_value_CMH` | CMH test p-value |
 | `num_pairs` | Replicates the test used at this site (see below) |
-| `time` | Timepoint identifier (for longitudinal data) |
+| `group_analyzed` | The group, for the across-time test; empty for the between-groups test |
+| `timepoint_analyzed` | The timepoint of the row, for the between-groups test on longitudinal data (one row per site and timepoint); empty otherwise |
 | `mode` | `across-time` or `across-group` |
 | Stratum columns | Allele counts per stratum (replicate or timepoint) |
 

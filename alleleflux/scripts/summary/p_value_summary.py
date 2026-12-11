@@ -53,6 +53,14 @@ from alleleflux.scripts.utilities.utilities import (
 # stop before writing; reading it from a table means something went wrong.
 ALLOWED_P_VALUE_STATUSES = (STATUS_OK, STATUS_FLAT, STATUS_ZERO_SPREAD)
 
+# The two text columns every test table and every summary table carries, saying
+# what a row is about:
+#   group_analyzed      the group, for a test inside ONE group (one-group test,
+#                       mixed model and CMH across time); "" otherwise
+#   timepoint_analyzed  the timepoint, for a between-group CMH row on
+#                       longitudinal data (one row per timepoint); "" otherwise
+GROUP_AND_TIMEPOINT_COLS = ("group_analyzed", "timepoint_analyzed")
+
 # Set up logger for this script
 logger = logging.getLogger(__name__)
 
@@ -174,8 +182,9 @@ def process_results_file(
         A dictionary with a single key in the format '{test_type}_{timepoint_label}' and a value
         that is a pandas DataFrame containing the processed results. The DataFrame includes columns
         such as 'period', 'mag_id', 'contig', 'position', 'gene_id', 'test_type', 'group_analyzed',
-        'min_p_value', 'source_file' (only those that exist in the data) and, always last,
-        'p_value_status'. Returns an empty dict if the file is empty or no p-value columns are found.
+        'timepoint_analyzed', 'min_p_value', 'source_file' (only those that exist in the data;
+        'group_analyzed' and 'timepoint_analyzed' always, as text, "" when they do not apply)
+        and, always last, 'p_value_status'. Returns an empty dict if the file is empty or no p-value columns are found.
 
     The p-value label
     -----------------
@@ -206,6 +215,9 @@ def process_results_file(
         - If any p-value cell of a sub-test is empty (names the file, the sub-test, the
           number of rows and the first 20 contig / position pairs).
         - If a status column holds anything other than ok / flat / zero_spread.
+        - If the table has no ``group_analyzed`` or no ``timepoint_analyzed`` column.
+        - For 'single_sample': if the group in the p-value column names is not the
+          table's ``group_analyzed``.
 
     Notes:
     ------
@@ -217,10 +229,31 @@ def process_results_file(
     """
 
     # Load the data
-    df = pd.read_csv(filepath, sep="\t", compression="gzip", low_memory=False)
+    # The two "what is this row about" columns are read as text: a group or
+    # timepoint named with digits (20, 40) must stay "20", not become a number.
+    df = pd.read_csv(
+        filepath,
+        sep="\t",
+        compression="gzip",
+        low_memory=False,
+        dtype={col: str for col in GROUP_AND_TIMEPOINT_COLS},
+    )
     if df.empty:
         logger.warning(f"File {filepath} for test '{test_type}' is empty. Skipping.")
         return {}
+    # Every test table says which group and which timepoint a row is about.
+    for col in GROUP_AND_TIMEPOINT_COLS:
+        if col not in df.columns:
+            raise ValueError(
+                f"{filepath}: column '{col}' is missing (test_type={test_type}). "
+                f"Every test table must carry '{GROUP_AND_TIMEPOINT_COLS[0]}' and "
+                f"'{GROUP_AND_TIMEPOINT_COLS[1]}'; rerun the test step with the "
+                f"current code."
+            )
+        # An empty cell is read as missing; write it back as the empty string.
+        # A missing value would silently drop the row from the grouped
+        # false-discovery correction in main().
+        df[col] = df[col].fillna("").astype(str)
     # Identify all possible p-value columns, grouped by the sub-test
     p_value_cols_by_test = extract_relevant_columns(df, capture_str="p_value_")
     if not p_value_cols_by_test:
@@ -284,41 +317,38 @@ def process_results_file(
         sub_df["min_p_value"] = sub_df[p_value_cols].min(axis=1)
         # Where this sub-test's p-value came from (ok / flat / zero_spread).
         sub_df["p_value_status"] = df[status_col]
-        # Set test_type and group_analyzed based on test_type and sub_test_name
+        # Name the test for the summary.  The group and the timepoint are NOT set
+        # here any more: they come straight from the test table's two columns.
         new_test_type = f"{test_type}_{sub_test_name}"  # Default
         if test_type in ["lmm", "lmm_across_time"]:
-            # Special handling for LMM absolute vs regular p-value columns to prevent duplication
-            if test_type == "lmm" and "_abs" in sub_test_name:
-                new_test_type = "LMM_abs"
-            elif test_type == "lmm" or test_type == "lmm_across_time":
-                new_test_type = "LMM"
-            if test_type == "lmm_across_time" and "group_analyzed" in df.columns:
-                sub_df["group_analyzed"] = df["group_analyzed"]
+            # The raw-value and absolute-value fits of the between-group model
+            # are two different tests; the across-time model has only one.
+            new_test_type = (
+                "LMM_abs" if test_type == "lmm" and "_abs" in sub_test_name else "LMM"
+            )
         elif test_type in ["cmh", "cmh_across_time"]:
             new_test_type = "CMH"
-            # For cmh_across_time retain analyzed_group if provided.
-            if test_type == "cmh_across_time" and "analyzed_group" in df.columns:
-                sub_df["group_analyzed"] = df["analyzed_group"]
-            # if a 'time' column exists (some CMH outputs) use it as group_analyzed
-            # only if group_analyzed has not already been set.
-            if "group_analyzed" not in sub_df.columns and "time" in df.columns:
-                sub_df["group_analyzed"] = df["time"]
         elif test_type == "single_sample":
-            # Handles "tTest_{group}" and "Wilcoxon_{group}"
-            if sub_test_name.startswith("tTest_"):
-                new_test_type = "single_sample_tTest"
-                sub_df["group_analyzed"] = sub_test_name[len("tTest_") :]
-            elif sub_test_name.startswith("Wilcoxon_"):
-                new_test_type = "single_sample_Wilcoxon"
-                sub_df["group_analyzed"] = sub_test_name[len("Wilcoxon_") :]
+            # Sub-test names are "tTest_{group}" and "Wilcoxon_{group}".
+            for prefix in ("tTest_", "Wilcoxon_"):
+                if sub_test_name.startswith(prefix):
+                    new_test_type = f"single_sample_{prefix[:-1]}"
+                    group_in_name = sub_test_name[len(prefix) :]
+                    break
             else:
                 raise ValueError(
                     f"Unexpected sub-test name '{sub_test_name}' for single_sample test type in {filepath}. "
                 )
+            # The one-group test names its group twice: in its p-value column
+            # names and in group_analyzed.  They must agree on every row.
+            groups_in_table = sorted(set(df["group_analyzed"]))
+            if groups_in_table != [group_in_name]:
+                raise ValueError(
+                    f"{filepath}: the p-value columns are for group "
+                    f"'{group_in_name}' but group_analyzed holds {groups_in_table}."
+                )
 
         sub_df["test_type"] = new_test_type
-        # if "group_analyzed" not in sub_df:
-        #     sub_df["group_analyzed"] = None
 
         # Select final columns
         output_cols = [
@@ -329,6 +359,7 @@ def process_results_file(
             "gene_id",
             "test_type",
             "group_analyzed",
+            "timepoint_analyzed",
             "min_p_value",
             "source_file",
             # Kept last so every existing column keeps its place.
@@ -490,9 +521,10 @@ def main():
         final_df = pd.concat(subtest_dataframes, ignore_index=True)
 
         # Define grouping columns for FDR correction. Correction is applied per group.
-        grouping_cols = ["test_type"]
-        if "group_analyzed" in final_df.columns:
-            grouping_cols.append("group_analyzed")
+        # Both columns are always present and never missing ("" when they do
+        # not apply), so the families are the same as before: one per test, per
+        # group for within-group tests, per timepoint for between-group CMH.
+        grouping_cols = ["test_type", *GROUP_AND_TIMEPOINT_COLS]
 
         # Group by mag_id is needed.
         if args.fdr_group_by_mag_id:

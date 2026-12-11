@@ -849,3 +849,52 @@ def test_main_writes_statuses_and_keeps_rule_filled_rows(tmp_path):
     p_cols = [c for c in out.columns if "p_value_LMM" in c]
     assert len(p_cols) == 8
     assert out[p_cols].notna().all().all()
+
+
+# --- The two columns that say which group / timepoint a row is about ---------
+
+
+def _across_time_site_table(groups=("treatment",)):
+    """The site of ``_single_site_table`` seen across time: the two timepoints
+    are the predictor, and every row belongs to the group(s) given."""
+    table = _single_site_table().rename(columns={"group": "time"})
+    table["time"] = table["time"].cat.rename_categories(
+        {"control": "pre", "treatment": "post"}
+    )
+    # One group for a proper across-time site; two to provoke the error.
+    table["group"] = [groups[i % len(groups)] for i in range(len(table))]
+    return table
+
+
+def test_table_carries_group_and_timepoint_columns():
+    first_keys = [
+        "contig",
+        "gene_id",
+        "position",
+        "group_analyzed",
+        "timepoint_analyzed",
+    ]
+    with patch("alleleflux.scripts.statistics.LMM.smf.mixedlm") as mock_mixedlm:
+        # The fit raises, so the rule fills every base from the data alone and
+        # the stand-in needs no coefficient name ("group" or "time").
+        _raising_fit_mock(mock_mixedlm)
+        # Between groups: about both groups and no single timepoint.
+        between = lmm.run_lmm_for_position(
+            ("c1", "g1", 7, _single_site_table(), "single")
+        )
+        # Across time, inside one group: that group, and no single timepoint.
+        across = lmm.run_lmm_for_position(
+            ("c1", "g1", 7, _across_time_site_table(), "across_time")
+        )
+    assert list(between)[:5] == first_keys
+    assert (between["group_analyzed"], between["timepoint_analyzed"]) == ("", "")
+    assert list(across)[:5] == first_keys
+    assert (across["group_analyzed"], across["timepoint_analyzed"]) == ("treatment", "")
+
+
+def test_across_time_site_with_two_groups_raises():
+    # An across-time fit is about ONE group.  Rows of two groups at a site mean
+    # the input was not filtered to the group asked for: stop, do not guess.
+    sub_df = _across_time_site_table(groups=("treatment", "control"))
+    with pytest.raises(ValueError, match="one group.*c1.*7"):
+        lmm.run_lmm_for_position(("c1", "g1", 7, sub_df, "across_time"))

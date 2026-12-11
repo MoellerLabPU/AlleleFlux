@@ -668,3 +668,26 @@ def test_one_pair_is_never_called_zero_spread():
     _, p_values, statuses, _, _ = _run_paired([0.5], [0.1])
     assert math.isnan(p_values["A_frequency_p_value_tTest"])
     assert statuses["status_tTest"] == "unexplained"
+
+
+def test_table_carries_group_and_timepoint_columns(tmp_path):
+    # A between-group test is about BOTH groups and about no single timepoint,
+    # so both columns are present and empty.
+    tested = _paired_site([0.1, 0.3, 0.2, 0.5], [0.0, 0.1, 0.4, 0.2])
+    grouped = [(("contig1", "gene1", 2), tested)]
+    perform_paired_tests(_paired_func(), grouped, 1, 1, str(tmp_path), "MAG_1")
+    table = pd.read_csv(
+        tmp_path / "MAG_1_two_sample_paired.tsv.gz",
+        sep="\t",
+        dtype=str,
+        keep_default_na=False,  # an empty cell must come back as "", not NaN
+    )
+    assert list(table.columns)[:5] == [
+        "contig",
+        "gene_id",
+        "position",
+        "group_analyzed",
+        "timepoint_analyzed",
+    ]
+    assert table["group_analyzed"].tolist() == [""]
+    assert table["timepoint_analyzed"].tolist() == [""]

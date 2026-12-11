@@ -55,6 +55,8 @@ checkpoint terminal_analysis:
         p_val = config["analysis_params"].get("p_value_threshold", 0.05),
         test = config["analysis_params"].get("test_type", "two_sample_paired_tTest"),
         group_analyzed_arg = f"--group_analyzed {config['analysis_params']['group_analyzed']}" if config["analysis_params"].get("group_analyzed") else "",
+        # Optional: one timepoint of a between-groups CMH table (it lists every site once per timepoint)
+        timepoint_analyzed_arg = f"--timepoint_analyzed {config['analysis_params']['timepoint_analyzed']}" if config["analysis_params"].get("timepoint_analyzed") else "",
         # Optional: initial timepoint for frequency change method
         initial_tp_arg = f"--initial_timepoint {config['analysis_params']['initial_timepoint']}" if config["analysis_params"].get("initial_timepoint") else ""
     threads: config["resources"]["threads_per_job"]
@@ -73,6 +75,7 @@ checkpoint terminal_analysis:
             --p_value_threshold {params.p_val} \
             --test-type {params.test} \
             {params.group_analyzed_arg} \
+            {params.timepoint_analyzed_arg} \
             {params.initial_tp_arg} \
             --cpus {threads} \
             --log-level INFO

@@ -133,6 +133,9 @@ class TestLoadSignificantSites(unittest.TestCase):
                     "two_sample_paired_tTest",
                     "two_sample_paired_tTest",
                 ],
+                # a between-group test: about no single group, no single timepoint
+                "group_analyzed": [""] * 4,
+                "timepoint_analyzed": [""] * 4,
                 "min_p_value": [0.001, 0.002, 0.03, 0.2],
                 "source_file": ["MAG_A_two_sample_paired.tsv.gz"] * 4,
                 "q_value": [0.01, 0.02, 0.06, 0.5],
@@ -154,9 +157,9 @@ class TestLoadSignificantSites(unittest.TestCase):
             self.path, "two_sample_paired_tTest", "min_p_value", 0.05
         )
         self.assertEqual(by_p.position.tolist(), [10, 20])  # p=0.03 passes on p
-        self.assertEqual(
-            by_p.group_analyzed.tolist(), ["", ""]
-        )  # two-sample: no group column
+        # two-sample: the group column is empty, read back as "" (not missing)
+        self.assertEqual(by_p.group_analyzed.tolist(), ["", ""])
+        self.assertEqual(by_p.timepoint_analyzed.tolist(), ["", ""])
 
     def test_any_test_type_in_the_file_is_selectable(self):
         wilcoxon = load_significant_sites(
@@ -173,6 +176,59 @@ class TestLoadSignificantSites(unittest.TestCase):
             ValueError, "Wilcoxon"
         ):  # None -> error listing what the file holds
             load_significant_sites(self.path, None, "q_value", 0.05)
+
+    def test_summary_without_a_name_column_is_refused(self):
+        """Every summary table carries ``group_analyzed`` and
+        ``timepoint_analyzed``; one without either is refused by name."""
+        full = pd.read_csv(self.path, sep="\t", keep_default_na=False)
+        for missing in ("group_analyzed", "timepoint_analyzed"):
+            path = os.path.join(self.tmp, f"without_{missing}.tsv")
+            full.drop(columns=[missing]).to_csv(path, sep="\t", index=False)
+            with self.assertRaisesRegex(ValueError, missing):
+                load_significant_sites(path, "two_sample_paired_tTest", "q_value", 0.05)
+
+    def test_between_groups_cmh_table_is_refused(self):
+        """A between-groups CMH table lists every site once per timepoint.
+
+        Site c1:10 has a "pre" row and an "end" row, both with an empty group.
+        Baseline presence follows ONE row per site and group, so the two rows
+        would be taken for one site.  The table is refused, naming the
+        timepoints it holds.
+        """
+        path = os.path.join(self.tmp, "p_value_summary_cmh_pre_end.tsv")
+        pd.DataFrame(
+            {
+                "period": ["pre_end"] * 2,
+                "mag_id": ["MAG_A"] * 2,
+                "contig": ["c1"] * 2,
+                "position": [10, 10],
+                "gene_id": ["g1", "g1"],
+                "test_type": ["CMH", "CMH"],
+                "group_analyzed": ["", ""],
+                "timepoint_analyzed": ["pre", "end"],
+                "min_p_value": [0.001, 0.002],
+                "source_file": ["MAG_A_cmh.tsv.gz"] * 2,
+                "q_value": [0.01, 0.02],
+            }
+        ).to_csv(path, sep="\t", index=False)
+        with self.assertRaisesRegex(ValueError, "timepoint_analyzed.*end.*pre"):
+            load_significant_sites(path, "CMH", "q_value", 0.05)
+
+
+def _named(frame, group=""):
+    """Add the two name columns that every summary row and every test-table row
+    carries: ``group_analyzed`` (kept if the frame already has it, else
+    ``group``) and an empty ``timepoint_analyzed``.
+
+    Example: a made-up two-sample test table with columns contig, position,
+    gene_id and four p-values comes back with ``group_analyzed == ""`` and
+    ``timepoint_analyzed == ""`` added.
+    """
+    out = frame.copy()
+    if "group_analyzed" not in out.columns:
+        out["group_analyzed"] = group
+    out["timepoint_analyzed"] = ""
+    return out
 
 
 class TestCandidateAlleles(unittest.TestCase):
@@ -209,7 +265,7 @@ class TestCandidateAlleles(unittest.TestCase):
                 "T_frequency_p_value_tTest": [1.0, 0.001455849790, 1.0],
             }
         )
-        got = candidate_alleles(sites, source, self.TWO, {"": 0.03})
+        got = candidate_alleles(_named(sites), _named(source), self.TWO, {"": 0.03})
         self.assertEqual(
             got[got.position == 10].allele.tolist(), ["A", "G"]
         )  # complementary pair
@@ -218,6 +274,102 @@ class TestCandidateAlleles(unittest.TestCase):
         )  # the old rtol=1e-9 rule kept only C
         self.assertEqual(got[got.position == 30].allele.tolist(), ["A"])
         self.assertEqual(got.n_candidate_alleles.tolist(), [2, 2, 2, 2, 1])
+
+    def test_test_table_carrying_the_two_name_columns_joins_on_them(self):
+        """The per-genome test table has ``group_analyzed`` and
+        ``timepoint_analyzed`` too (every test table does).  They are part of
+        the join, so they are not duplicated, and a summary row is matched only
+        to the test-table row that carries the same names.
+
+        One-group test in group "fat", site c1:10: A 0.001, G 0.001 -> A and G.
+        """
+        col = allele_p_column("single_sample", "single_sample_tTest")
+        sites = pd.DataFrame(
+            {
+                "contig": ["c1"],
+                "position": [10],
+                "gene_id": ["g1"],
+                "min_p_value": [0.001],
+                "group_analyzed": ["fat"],
+                "timepoint_analyzed": [""],
+            }
+        )
+        source = pd.DataFrame(
+            {
+                "contig": ["c1"],
+                "position": [10],
+                "gene_id": ["g1 "],
+                "group_analyzed": ["fat"],
+                "timepoint_analyzed": [np.nan],  # an empty cell, as read from the file
+                "A_frequency_p_value_tTest_fat": [0.001],
+                "C_frequency_p_value_tTest_fat": [1.0],
+                "G_frequency_p_value_tTest_fat": [0.001],
+                "T_frequency_p_value_tTest_fat": [1.0],
+            }
+        )
+        got = candidate_alleles(sites, source, col, {"fat": 0.01})
+        self.assertEqual(got.allele.tolist(), ["A", "G"])
+        # the output has the summary's columns once each (no _x / _y copies)
+        self.assertEqual(
+            list(got.columns), list(sites.columns) + ["allele", "n_candidate_alleles"]
+        )
+        self.assertEqual(got.group_analyzed.tolist(), ["fat", "fat"])
+
+    def test_test_table_of_another_group_does_not_match(self):
+        """A summary row of group "fat" joined to the test table of group
+        "control" is a broken run: no row matches, and that is an error."""
+        col = allele_p_column("single_sample", "single_sample_tTest")
+        sites = pd.DataFrame(
+            {
+                "contig": ["c1"],
+                "position": [10],
+                "gene_id": ["g1"],
+                "min_p_value": [0.001],
+                "group_analyzed": ["fat"],
+                "timepoint_analyzed": [""],
+            }
+        )
+        source = pd.DataFrame(
+            {
+                "contig": ["c1"],
+                "position": [10],
+                "gene_id": ["g1"],
+                "group_analyzed": ["control"],
+                "timepoint_analyzed": [""],
+                "A_frequency_p_value_tTest_fat": [0.001],
+                "C_frequency_p_value_tTest_fat": [1.0],
+                "G_frequency_p_value_tTest_fat": [0.001],
+                "T_frequency_p_value_tTest_fat": [1.0],
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "no matching row"):
+            candidate_alleles(sites, source, col, {"fat": 0.01})
+
+    def test_test_table_without_a_name_column_is_refused(self):
+        sites = pd.DataFrame(
+            {
+                "contig": ["c1"],
+                "position": [10],
+                "gene_id": ["g1"],
+                "min_p_value": [0.001],
+                "group_analyzed": [""],
+                "timepoint_analyzed": [""],
+            }
+        )
+        source = pd.DataFrame(
+            {
+                "contig": ["c1"],
+                "position": [10],
+                "gene_id": ["g1"],
+                "group_analyzed": [""],
+                "A_frequency_p_value_tTest": [0.001],
+                "C_frequency_p_value_tTest": [1.0],
+                "G_frequency_p_value_tTest": [0.001],
+                "T_frequency_p_value_tTest": [1.0],
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "timepoint_analyzed"):
+            candidate_alleles(sites, source, self.TWO, {"": 0.01})
 
     def test_multi_letter_site_keeps_only_bases_significant_on_their_own(self):
         # Three tested bases: A 1e-4 (the site's min), C 0.002, G 0.5; T untested.
@@ -242,12 +394,12 @@ class TestCandidateAlleles(unittest.TestCase):
             }
         )
         wide = candidate_alleles(
-            sites, source, self.TWO, {"": 0.0025}
+            _named(sites), _named(source), self.TWO, {"": 0.0025}
         )  # line above C's p: A and C
         self.assertEqual(wide.allele.tolist(), ["A", "C"])
         self.assertEqual(wide.n_candidate_alleles.tolist(), [2, 2])
         narrow = candidate_alleles(
-            sites, source, self.TWO, {"": 0.0015}
+            _named(sites), _named(source), self.TWO, {"": 0.0015}
         )  # line between them: A only
         self.assertEqual(narrow.allele.tolist(), ["A"])
         self.assertEqual(narrow.n_candidate_alleles.tolist(), [1])
@@ -275,12 +427,17 @@ class TestCandidateAlleles(unittest.TestCase):
         )
         col = allele_p_column("single_sample", "single_sample_tTest")
         self.assertEqual(
-            candidate_alleles(sites, source, col, {"fat": 0.01}).allele.tolist(), ["C"]
+            candidate_alleles(
+                _named(sites), _named(source, "fat"), col, {"fat": 0.01}
+            ).allele.tolist(),
+            ["C"],
         )  # 3 tested: A, G above the line
         with self.assertRaisesRegex(
             ValueError, "fat"
         ):  # a group with no line is a broken call
-            candidate_alleles(sites, source, col, {"control": 0.01})
+            candidate_alleles(
+                _named(sites), _named(source, "fat"), col, {"control": 0.01}
+            )
 
     def test_significant_site_with_no_tested_base_raises(self):
         sites = pd.DataFrame(
@@ -301,7 +458,7 @@ class TestCandidateAlleles(unittest.TestCase):
             }
         )
         with self.assertRaisesRegex(ValueError, "no tested base"):
-            candidate_alleles(sites, source, self.TWO, {"": 0.05})
+            candidate_alleles(_named(sites), _named(source), self.TWO, {"": 0.05})
 
     def test_site_missing_from_source_raises_and_names_it(self):
         sites = pd.DataFrame(
@@ -322,7 +479,7 @@ class TestCandidateAlleles(unittest.TestCase):
             }
         )
         with self.assertRaisesRegex(ValueError, "1 of 2 sites.*99"):
-            candidate_alleles(sites, source, self.TWO, {"": 0.05})
+            candidate_alleles(_named(sites), _named(source), self.TWO, {"": 0.05})
 
     def test_gene_id_disagreement_is_a_mismatch(self):
         sites = pd.DataFrame(
@@ -342,8 +499,8 @@ class TestCandidateAlleles(unittest.TestCase):
                 **{f"{b}_frequency_p_value_tTest": [1.0] for b in "ACGT"},
             }
         )
-        with self.assertRaises(ValueError):
-            candidate_alleles(sites, source, self.TWO, {"": 0.05})
+        with self.assertRaisesRegex(ValueError, "no matching row"):
+            candidate_alleles(_named(sites), _named(source), self.TWO, {"": 0.05})
 
     def test_column_registry_covers_every_family_that_reports_per_base_p(self):
         col = allele_p_column(
@@ -1403,6 +1560,8 @@ class TestBaselinePresenceCLI(unittest.TestCase):
                 "position": [1],
                 "gene_id": ["g1 "],
                 "test_type": ["two_sample_paired_tTest"],
+                "group_analyzed": [""],
+                "timepoint_analyzed": [""],
                 "min_p_value": [0.001],
                 "source_file": [f"{self.MAG}_two_sample_paired.tsv.gz"],
                 "q_value": [0.01],
@@ -1421,6 +1580,10 @@ class TestBaselinePresenceCLI(unittest.TestCase):
                 "contig": ["c1"],
                 "gene_id": ["g1"],
                 "position": [1],
+                # the two name columns of every test table (a between-group
+                # test: both empty)
+                "group_analyzed": [""],
+                "timepoint_analyzed": [""],
                 "A_frequency_p_value_tTest": [0.001],
                 "C_frequency_p_value_tTest": [1.0],
                 "G_frequency_p_value_tTest": [0.001],
@@ -2411,6 +2574,7 @@ class TestBaselineScopeWithinGroupCLI(unittest.TestCase):
                 "gene_id": ["g1"],
                 "test_type": ["single_sample_tTest"],
                 "group_analyzed": ["fat"],
+                "timepoint_analyzed": [""],
                 "min_p_value": [0.001],
                 "source_file": [f"{self.MAG}_single_sample_fat.tsv.gz"],
                 "q_value": [0.01],
@@ -2432,6 +2596,10 @@ class TestBaselineScopeWithinGroupCLI(unittest.TestCase):
                 "contig": ["c1"],
                 "gene_id": ["g1"],
                 "position": [1],
+                # the two name columns of every test table (a one-group test:
+                # the group, no timepoint)
+                "group_analyzed": ["fat"],
+                "timepoint_analyzed": [""],
                 "A_frequency_p_value_tTest_fat": [0.001000001],
                 "C_frequency_p_value_tTest_fat": [1.0],
                 "G_frequency_p_value_tTest_fat": [0.001],

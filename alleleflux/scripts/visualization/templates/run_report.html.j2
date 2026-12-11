@@ -150,10 +150,10 @@
 <p class="missing">Significant-sites summary: not available in this run.</p>
 {% else %}
 <table class="num">
-<thead><tr><th>test type</th><th>group</th><th>MAGs tested</th><th>MAGs with a significant site</th><th>% of tested</th><th></th></tr></thead>
+<thead><tr><th>test type</th><th>group</th><th>timepoint</th><th>MAGs tested</th><th>MAGs with a significant site</th><th>% of tested</th><th></th></tr></thead>
 <tbody>
 {% for r in c.significance.to_dict("records") %}
-  <tr><td>{{ r.test_type }}</td><td>{{ r.group_analyzed }}</td><td>{{ r.n_tested }}</td><td>{{ r.n_significant }}</td><td>{{ r.pct_significant }}</td><td class="bar"><i><span style="width:{{ r.pct_significant }}%"></span></i></td></tr>
+  <tr><td>{{ r.test_type }}</td><td>{{ r.group_analyzed }}</td><td>{{ r.timepoint_analyzed }}</td><td>{{ r.n_tested }}</td><td>{{ r.n_significant }}</td><td>{{ r.pct_significant }}</td><td class="bar"><i><span style="width:{{ r.pct_significant }}%"></span></i></td></tr>
 {% endfor %}
 </tbody>
 </table>

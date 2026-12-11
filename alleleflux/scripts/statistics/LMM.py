@@ -427,8 +427,11 @@ def run_lmm_for_position(args: Tuple) -> Dict[str, Any]:
         If the predictor has exactly two levels, returns a dictionary containing:
         - "contig", "gene_id", "position"
         - "n_rows_position": Number of rows in `sub_df`.
-        - "group_analyzed": Included only when `data_type == "across_time"` and there is
-          exactly one unique group in `sub_df["group"]`.
+        - "group_analyzed": always present, text.  The one group of the site when
+          `data_type == "across_time"` (more than one group raises); "" for a
+          between-group fit.
+        - "timepoint_analyzed": always present and "": no mixed model is about a
+          single timepoint.
         - "notes": Aggregated notes from all model fits (may be an empty string).
         - "status_LMM": the site's label for the raw-value fits, combined over the
           four bases by `combine_base_statuses` (``ok``, ``flat``, ``zero_spread``,
@@ -477,6 +480,11 @@ def run_lmm_for_position(args: Tuple) -> Dict[str, Any]:
         "contig": contig,
         "gene_id": gene_id,
         "position": position,
+        # Which group / timepoint the row is about (text, always present).  A
+        # between-group fit leaves both empty; an across-time fit names its
+        # one group just below.  No mixed model is about a single timepoint.
+        "group_analyzed": "",
+        "timepoint_analyzed": "",
         "n_rows_position": len(sub_df),
         "notes": "",
     }
@@ -492,12 +500,18 @@ def run_lmm_for_position(args: Tuple) -> Dict[str, Any]:
             f"Expected exactly two levels of '{predictor_col}' at {contig} "
             f"position {position}, found {len(levels)}: {levels}"
         )
-    if (
-        data_type == "across_time"
-        and "group" in sub_df.columns
-        and sub_df["group"].nunique() == 1
-    ):
-        position_result["group_analyzed"] = sub_df["group"].iloc[0]
+    if data_type == "across_time":
+        # An across-time fit compares two timepoints inside ONE group.  `main`
+        # keeps only the rows of the group asked for, so anything else here
+        # means the input was not filtered: stop instead of naming a group
+        # the fit is not really about.
+        groups_here = [str(g) for g in pd.unique(sub_df["group"])]
+        if len(groups_here) != 1:
+            raise ValueError(
+                f"An across-time fit is about one group, but {contig} position "
+                f"{position} has rows of {len(groups_here)}: {groups_here}"
+            )
+        position_result["group_analyzed"] = groups_here[0]
 
     freq_cols = detect_frequency_columns(data_type)
     sub_df_copy = (

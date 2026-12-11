@@ -84,6 +84,8 @@ def make_run(run):
                     "comparison": CMP,
                     "test_type": tt,
                     "group_analyzed": g,
+                    # no between-groups CMH cell here: the timepoint is empty
+                    "timepoint_analyzed": None,
                     "mag_id": m,
                     "n_sig_q": i,
                     "min_q_value": [0.0004, 0.004, 0.04, 0.4][i],
@@ -260,6 +262,67 @@ class TestPlotScoresCLI(unittest.TestCase):
             os.path.exists(os.path.join(self.out, "score_heatmap_ttest_unpaired.png"))
         )
 
+    def test_cmh_figures_with_numeric_looking_timepoints(self):
+        """CMH family of a comparison whose timepoints are called "20" and "40".
+
+        The between-groups CMH has one cell per timepoint, keyed by
+        ``timepoint_analyzed``.  That column is empty for every other cell, so a
+        read without a text type turns "20" into 20.0 and the cell finds no
+        summary row.  Read as text, the three figures are written.
+        """
+        cmp_ = "20_40-treatment_control"
+        one = [("M1", "P1", 5, 100)]
+        rows = []
+        for group in ("treatment", "control"):
+            _scores(
+                self.sd,
+                f"scores_cmh_across_time-{cmp_}_{group}-MAGs.tsv",
+                one,
+                "score_CMH (%)",
+            )
+            rows.append(("CMH_across_time", group, None))
+        for focus in ("20", "40"):
+            _scores(
+                self.sd, f"scores_cmh-{cmp_}-MAGs-{focus}.tsv", one, "score_CMH (%)"
+            )
+            rows.append(("CMH", None, focus))
+        cs = pd.read_csv(self._cell_stats_path(), sep="\t")
+        extra = pd.DataFrame(
+            [
+                {
+                    "comparison": cmp_,
+                    "test_type": test_type,
+                    "group_analyzed": group,
+                    "timepoint_analyzed": timepoint,
+                    "mag_id": "M1",
+                    "n_sig_q": 1,
+                    "min_q_value": 0.01,
+                }
+                for test_type, group, timepoint in rows
+            ]
+        )
+        pd.concat([cs, extra]).to_csv(self._cell_stats_path(), sep="\t", index=False)
+        done = subprocess.run(
+            [
+                "alleleflux-plot-scores",
+                "--run_dir",
+                self.run_dir,
+                "--comparison",
+                cmp_,
+                "--groups",
+                "treatment",
+                "control",
+                "--output_dir",
+                self.out,
+                "--families",
+                "cmh",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(os.path.exists(os.path.join(self.out, "score_heatmap_cmh.png")))
+
     def test_group_labels_with_underscore(self):
         cmp_ = "pre_end-high_fat_control"
         _scores(
@@ -281,6 +344,7 @@ class TestPlotScoresCLI(unittest.TestCase):
                     "comparison": cmp_,
                     "test_type": "single_sample_tTest",
                     "group_analyzed": "high_fat",
+                    "timepoint_analyzed": None,
                     "mag_id": "M1",
                     "n_sig_q": 1,
                     "min_q_value": 0.01,
@@ -289,6 +353,7 @@ class TestPlotScoresCLI(unittest.TestCase):
                     "comparison": cmp_,
                     "test_type": "two_sample_paired_tTest",
                     "group_analyzed": None,
+                    "timepoint_analyzed": None,
                     "mag_id": "M1",
                     "n_sig_q": 1,
                     "min_q_value": 0.01,

@@ -7,8 +7,9 @@ families: ``ttest`` / ``wilcoxon`` (paired divergence), ``ttest_unpaired`` /
 paired siblings), ``lmm`` and ``cmh``.  The
 pipeline writes each cell to its own combined score table with its own column
 name; ``FAMILY_SPECS`` is the single place that knows which file and which
-column each cell lives in, and which ``(test_type, group_analyzed)`` row of the
-significant-sites summary carries that cell's smallest q.
+column each cell lives in, and which ``(test_type, group_analyzed,
+timepoint_analyzed)`` row of the significant-sites summary carries that cell's
+smallest q.
 
 Nothing here draws or writes.  ``load_family`` returns two aligned frames,
 ``scores`` and ``min_q`` (rows = MAGs, columns = cell labels, NaN = untested),
@@ -17,9 +18,11 @@ plus the MAGs' taxonomy; the drawing module turns them into figures.
 Example (family ``ttest``, comparison ``pre_end-treatment_control``):
 ``scores_single_sample-pre_end-treatment_control_treatment-MAGs.tsv`` column
 ``score_tTest_treatment (%)`` is the "treatment parallelism" cell, keyed
-``("single_sample_tTest", "treatment")`` in the summary;
+``("single_sample_tTest", "treatment", "")`` in the summary;
 ``scores_two_sample_paired-pre_end-treatment_control-MAGs.tsv`` column
-``score_tTest (%)`` is the "divergence" cell, keyed ``("two_sample_paired_tTest", "")``.
+``score_tTest (%)`` is the "divergence" cell, keyed
+``("two_sample_paired_tTest", "", "")``.  The CMH divergence table of focus
+timepoint ``end`` is keyed ``("CMH", "", "end")``.
 """
 
 from __future__ import annotations
@@ -40,7 +43,7 @@ TAXONOMY_COLUMNS = ["domain", "phylum", "class", "order", "family", "genus", "sp
 # family -> where each cell lives.  ``{group}`` is filled per parallelism group;
 # the between-group (divergence) file has no group in its name.  CMH's
 # divergence table carries the focus timepoint in its name (one file per focus),
-# and its summary rows are keyed by that timepoint (``group_analyzed``).
+# and its summary rows are keyed by that timepoint (``timepoint_analyzed``).
 FAMILY_SPECS = {
     "ttest": {
         "within_stem": "single_sample",
@@ -102,9 +105,15 @@ class Cell:
     """One column of a family's grid.
 
     ``score_file`` is None when the pipeline wrote no table for the cell (no MAG
-    was eligible): the cell is drawn as an all-grey column.  ``group_analyzed``
-    is ``""`` for a between-group cell and the focus timepoint for CMH divergence,
-    matching the summary table's key.
+    was eligible): the cell is drawn as an all-grey column.
+
+    ``test_type``, ``group_analyzed`` and ``timepoint_analyzed`` together are the
+    cell's key in the summary table:
+
+        cell                          group_analyzed   timepoint_analyzed
+        parallelism in one group      the group        ""
+        divergence (any test)         ""               ""
+        CMH divergence, one focus     ""               the focus timepoint
     """
 
     label: str  # column label, e.g. "treatment parallelism", "divergence (end)"
@@ -114,6 +123,7 @@ class Cell:
     score_column: str
     test_type: str
     group_analyzed: str
+    timepoint_analyzed: str
 
 
 @dataclass(frozen=True)
@@ -180,6 +190,7 @@ def resolve_family(
                     score_column=spec["within_score"].format(group=group),
                     test_type=spec["within_test_type"],
                     group_analyzed=group,
+                    timepoint_analyzed="",
                 )
             )
     if family == "cmh":
@@ -189,13 +200,14 @@ def resolve_family(
         if not focus_files:
             cells.append(
                 Cell(
-                    "divergence",
-                    "divergence",
-                    None,
-                    None,
-                    spec["between_score"],
-                    "CMH",
-                    "",
+                    label="divergence",
+                    kind="divergence",
+                    group=None,
+                    score_file=None,
+                    score_column=spec["between_score"],
+                    test_type="CMH",
+                    group_analyzed="",
+                    timepoint_analyzed="",
                 )
             )
         for path in focus_files:
@@ -208,7 +220,10 @@ def resolve_family(
                     score_file=path,
                     score_column=spec["between_score"],
                     test_type="CMH",
-                    group_analyzed=focus,
+                    # between groups: no single group; the row's timepoint is
+                    # the focus this table was scored for
+                    group_analyzed="",
+                    timepoint_analyzed=focus,
                 )
             )
     else:
@@ -224,6 +239,7 @@ def resolve_family(
                 score_column=spec["between_score"],
                 test_type=spec["between_test_type"],
                 group_analyzed="",
+                timepoint_analyzed="",
             )
         )
     if not any(c.score_file for c in cells):
@@ -240,8 +256,10 @@ def load_family(
     score are not zero (the CMH combiner keeps zero-site MAGs as score 0,
     "insufficient data"; those are untested here).  Rows = the union of tested
     MAGs over the cells; an untested cell is NaN in both frames.  ``min_q`` comes
-    from ``cell_stats`` rows matching ``(comparison, test_type, group_analyzed)``.
-    Raises ValueError when a score table lacks its total-sites column, when a
+    from ``cell_stats`` rows matching ``(comparison, test_type, group_analyzed,
+    timepoint_analyzed)``.
+    Raises ValueError when a score table lacks its total-sites column, when
+    ``cell_stats`` lacks one of its two name columns, when a
     cell has duplicate summary rows, or when the tested MAGs of a cell differ
     between the score table and the summary (both derive from the same p-value
     file, so any difference means a broken run).
@@ -267,12 +285,24 @@ def load_family(
     score_df.index.name = "MAG_ID"
     score_df = score_df[[c.label for c in family.cells]]
 
+    # Both name columns are part of a cell's key.  Without the timepoint, the two
+    # timepoints of a between-groups CMH would look like duplicate rows.
+    for col in ("group_analyzed", "timepoint_analyzed"):
+        if col not in cell_stats.columns:
+            raise ValueError(
+                f"the cell summary has no '{col}' column; "
+                f"columns found: {list(cell_stats.columns)}"
+            )
     stats = cell_stats[cell_stats["comparison"] == comparison]
+    # an empty cell is read from the file as missing: compare as text, "" for empty
     key_group = stats["group_analyzed"].fillna("").astype(str)
+    key_timepoint = stats["timepoint_analyzed"].fillna("").astype(str)
     min_q = pd.DataFrame(index=score_df.index, columns=score_df.columns, dtype=float)
     for cell in family.cells:
         rows = stats[
-            (stats["test_type"] == cell.test_type) & (key_group == cell.group_analyzed)
+            (stats["test_type"] == cell.test_type)
+            & (key_group == cell.group_analyzed)
+            & (key_timepoint == cell.timepoint_analyzed)
         ]
         q = rows.set_index("mag_id")["min_q_value"].astype(float)
         dup = q.index[q.index.duplicated()]

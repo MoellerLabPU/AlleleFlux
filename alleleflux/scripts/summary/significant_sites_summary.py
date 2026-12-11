@@ -37,30 +37,39 @@ timepoints (``5mo_22mo``). We read the comparison and group pair from the direct
 
 Each TSV has columns like::
 
-    period  mag_id  contig  position  gene_id  test_type  [group_analyzed]  min_p_value  source_file  q_value
+    period  mag_id  contig  position  gene_id  test_type  group_analyzed  timepoint_analyzed  min_p_value  source_file  q_value
 
-``group_analyzed`` is present for single-sample tests (e.g. ``1D``, ``AL``) and absent for
-two-sample tests. We handle both transparently.
+``group_analyzed`` and ``timepoint_analyzed`` are two name columns that every table has.
+They say which group, or which timepoint, a row's test was run on::
+
+    test                                          group_analyzed   timepoint_analyzed
+    one-group test, mixed model / CMH over time    the group        (empty)
+    CMH between groups, two timepoints             (empty)          the row's timepoint
+    every other between-group test                 (empty)          (empty)
+
+A table without one of the two columns stops the roll-up (see ``DataIntegrityError``).
 
 --------------------------------------------------------------------------------
 Outputs (three TSVs in --outdir)
 --------------------------------------------------------------------------------
-1. ``<prefix>_mag_counts_long.tsv``  -- one row per (comparison, test, group, MAG):
+1. ``<prefix>_mag_counts_long.tsv``  -- one row per (comparison, test, group, timepoint, MAG):
 
-       comparison      period   group_pair  test_type             group_analyzed  mag_id     n_sig_sites
-       5mo_22mo-40_AL  5mo_22mo  40_AL       single_sample_tTest   1D              MRGM_1020  37
+       comparison      period   group_pair  test_type             group_analyzed  timepoint_analyzed  mag_id     n_sig_sites
+       5mo_22mo-40_AL  5mo_22mo  40_AL       single_sample_tTest   1D                                  MRGM_1020  37
+       5mo_22mo-40_AL  5mo_22mo  40_AL       CMH                                   22mo                MRGM_1020  12
 
 2. ``<prefix>_mag_counts_pivot.tsv`` -- the same numbers as a scannable matrix:
-   rows = MAG, columns = each (comparison | test | group) combination, cells = counts,
-   blanks filled with 0. Great for eyeballing which MAG / comparison is "hot".
+   rows = MAG, columns = each (comparison | test | group | timepoint) combination (empty
+   parts are left out of the label), cells = counts, blanks filled with 0. Great for
+   eyeballing which MAG / comparison is "hot".
 
        mag_id     5mo_22mo-40_AL|single_sample_tTest|1D   5mo_22mo-40_AL|two_sample_unpaired_tTest   ...
        MRGM_1020  37                                      4                                          ...
 
 3. ``<prefix>_sig_sites.tsv``        -- one row per significant site, with its gene:
 
-       comparison      period   group_pair  test_type            group_analyzed  mag_id     contig             position  gene_id                q_value
-       5mo_22mo-40_AL  5mo_22mo  40_AL       single_sample_tTest  1D              MRGM_1020  MRGM_1020_contig_1  44746     MRGM_1020_contig_1_42  0.0031
+       comparison      period   group_pair  test_type            group_analyzed  timepoint_analyzed  mag_id     contig             position  gene_id                q_value
+       5mo_22mo-40_AL  5mo_22mo  40_AL       single_sample_tTest  1D                                  MRGM_1020  MRGM_1020_contig_1  44746     MRGM_1020_contig_1_42  0.0031
 
 --------------------------------------------------------------------------------
 Usage
@@ -110,10 +119,16 @@ class DataIntegrityError(ValueError):
 # Column contract
 # --------------------------------------------------------------------------------------
 # Columns we try to read from each p_value_summary TSV. Anything in OPTIONAL_COLS that is
-# missing from a given file (e.g. two-sample files have no `group_analyzed`) is simply
-# skipped -- we never assume it exists. Restricting `usecols` to just these keeps the
-# chunked read fast and lean (we ignore min_p_value, source_file, etc.).
+# missing from a given file is simply skipped -- we never assume it exists. Restricting
+# `usecols` to just these keeps the chunked read fast and lean (we ignore source_file etc.).
 REQUIRED_COLS = ["mag_id", "q_value"]
+# The two name columns every p_value_summary table carries: the group, or the timepoint,
+# a row's test was run on ("" when the test is not about one group / one timepoint).
+# They are part of what makes a cell, so a table WITHOUT one of them is refused
+# (DataIntegrityError): without the timepoint, the two timepoints of a between-groups
+# CMH table would be pooled into one cell.  Both are read as text and an empty cell
+# becomes "", so a name such as "20" never turns into the number 20 (or 20.0).
+GROUP_AND_TIMEPOINT_COLS = ["group_analyzed", "timepoint_analyzed"]
 # `min_p_value` is read (in addition to q_value) so the per-cell stats can count sites by
 # RAW p as well as by FDR-corrected q -- the heatmap's "% of sites p<0.05" panel uses raw p,
 # the "min BH-corrected p-value" panel uses q. It is NOT added to the per-site detail table.
@@ -123,10 +138,9 @@ OPTIONAL_COLS = [
     "position",
     "gene_id",
     "test_type",
-    "group_analyzed",
     "min_p_value",
 ]
-WANTED_COLS = REQUIRED_COLS + OPTIONAL_COLS
+WANTED_COLS = REQUIRED_COLS + GROUP_AND_TIMEPOINT_COLS + OPTIONAL_COLS
 
 # Final column order for the per-site detail table (output 3). Columns the source file
 # lacked are filled with "" before writing so every run produces the same schema.
@@ -136,6 +150,7 @@ SIG_SITE_COLS = [
     "group_pair",
     "test_type",
     "group_analyzed",
+    "timepoint_analyzed",
     "mag_id",
     "contig",
     "position",
@@ -143,11 +158,19 @@ SIG_SITE_COLS = [
     "q_value",
 ]
 
-# Dimensions that define one "test and group" cell. A site that is significant in two
-# different comparisons is counted once in EACH -- we never pool across comparisons.
-GROUP_DIMS = ["comparison", "period", "group_pair", "test_type", "group_analyzed"]
+# Dimensions that define one cell: a test, on a group and/or at a timepoint, in one
+# comparison. A site that is significant in two different comparisons (or at the two
+# timepoints of a between-groups CMH) is counted once in EACH -- we never pool across them.
+GROUP_DIMS = [
+    "comparison",
+    "period",
+    "group_pair",
+    "test_type",
+    "group_analyzed",
+    "timepoint_analyzed",
+]
 
-# One row per heatmap cell = (comparison, test, group, MAG). Unlike the count tables above,
+# One row per heatmap cell = (comparison, test, group, timepoint, MAG). Unlike the count tables above,
 # this covers EVERY MAG with >=1 tested site -- including MAGs with zero significant sites
 # (the dim rows the reference figure still shows). Feeds both heatmap panels:
 #   pct_sig_p / pct_sig_q -> "% of sites significant"; min_q_value (+ stars) -> "min BH p".
@@ -157,6 +180,7 @@ CELL_STATS_COLS = [
     "group_pair",
     "test_type",
     "group_analyzed",
+    "timepoint_analyzed",
     "mag_id",
     "n_total_sites",
     "n_sig_p",
@@ -175,6 +199,7 @@ CELL_AGG_KEYS = [
     "group_pair",
     "test_type",
     "group_analyzed",
+    "timepoint_analyzed",
     "mag_id",
 ]
 CELL_AGG_COLS = CELL_AGG_KEYS + [
@@ -184,6 +209,10 @@ CELL_AGG_COLS = CELL_AGG_KEYS + [
     "min_p_value",
     "min_q_value",
 ]
+
+# Columns of the "universe" table: every cell that was TESTED in a file, significant or
+# not (the pivot uses it to keep a 0-column for a tested cell without a significant site).
+UNIVERSE_COLS = ["comparison", "test_type", *GROUP_AND_TIMEPOINT_COLS]
 
 # Rows per read chunk. Bounds each worker's peak memory to ~tens of MB regardless of file
 # size (multi-GB p_value_summary files are read incrementally, not all at once). Internal
@@ -269,7 +298,8 @@ def _assert_no_na_values(chunk: pd.DataFrame, file_path: Path) -> None:
 def _aggregate_chunk_cell_stats(
     chunk: pd.DataFrame, q_threshold: float, p_threshold: float
 ) -> pd.DataFrame:
-    """Per-(period, test_type, group_analyzed, mag_id) partial aggregate for ONE chunk.
+    """Per-(period, test_type, group_analyzed, timepoint_analyzed, mag_id) partial
+    aggregate for ONE chunk.
 
     Unlike the significant-site harvest, this folds in EVERY row -- significant or not -- so
     the heatmap can show a total-site denominator (for "% significant") and a min q-value for
@@ -277,20 +307,23 @@ def _aggregate_chunk_cell_stats(
     the partials at the end of the file, so peak memory stays at a few hundred cells, never
     the whole file. Counts are summed and min-values are min-combined across partials.
 
-    ``group_analyzed`` / ``period`` are normalized to "" when the source lacks them so the
-    grouping keys line up across test families (two-sample tests have no group_analyzed).
+    The chunk arrives with ``group_analyzed`` and ``timepoint_analyzed`` already as text
+    ("" where the test is not about one group / one timepoint; see
+    ``harvest_significant_sites``).  ``period`` is set to "" when the source lacks it.
+
+    Example (a between-groups CMH chunk, genome M1, q-threshold 0.05):
+        timepoint "pre":  q = 0.01, 0.50, 0.90
+        timepoint "post": q = 0.01, 0.02, 0.90
+        -> two rows: ("pre",  n_total_sites 3, n_sig_q 1, min_q_value 0.01)
+                     ("post", n_total_sites 3, n_sig_q 2, min_q_value 0.01)
     """
     work = chunk.copy()
-    if "group_analyzed" not in work.columns:
-        work["group_analyzed"] = ""
-    else:
-        work["group_analyzed"] = work["group_analyzed"].fillna("")
     if "period" not in work.columns:
         work["period"] = ""
     # Boolean significance flags; .sum() over them gives the per-cell significant counts.
     work["_sig_q"] = work["q_value"] < q_threshold
     work["_sig_p"] = work["min_p_value"] < p_threshold
-    keys = ["period", "test_type", "group_analyzed", "mag_id"]
+    keys = ["period", "test_type", *GROUP_AND_TIMEPOINT_COLS, "mag_id"]
     return (
         work.groupby(keys, dropna=False)
         .agg(
@@ -315,9 +348,9 @@ def harvest_significant_sites(
     and only those (usually a handful) are accumulated.
 
     The significant DataFrame is annotated with the comparison/group_pair parsed from the
-    directory name, a normalized ``group_analyzed`` (empty string when the source lacks the
-    column, e.g. two-sample tests), and a whitespace-stripped ``gene_id`` (empty ⇒
-    intergenic site, kept as "").
+    directory name and a whitespace-stripped ``gene_id`` (empty ⇒ intergenic site, kept
+    as "").  ``group_analyzed`` and ``timepoint_analyzed`` are read as text; an empty cell
+    is the empty string in every returned table.
 
     Parameters
     ----------
@@ -334,13 +367,26 @@ def harvest_significant_sites(
     tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame] | None
         ``(sig, universe, cell_stats)`` where ``sig`` is the significant rows
         (columns = SIG_SITE_COLS, possibly empty); ``universe`` lists every
-        ``(comparison, test_type, group_analyzed)`` combo present in the file regardless of
-        significance (so the pivot keeps a 0-column for a tested-but-empty combo); and
-        ``cell_stats`` (columns = CELL_AGG_COLS) holds per-(comparison, test, group, MAG)
-        totals, significant-site counts (by p and by q), and min p/q over ALL rows -- one row
-        per MAG even when it has zero significant sites. Returns ``None`` if the file is
-        unusable (missing ``q_value`` column, or a read error); ``None`` is logged and dropped
-        by the orchestrator.
+        ``(comparison, test_type, group_analyzed, timepoint_analyzed)`` combo present in the
+        file regardless of significance (so the pivot keeps a 0-column for a tested-but-empty
+        combo); and ``cell_stats`` (columns = CELL_AGG_COLS) holds per-(comparison, test,
+        group, timepoint, MAG) totals, significant-site counts (by p and by q), and min p/q
+        over ALL rows -- one row per MAG even when it has zero significant sites. Returns
+        ``None`` if the file is unusable (missing ``q_value`` column, or a read error);
+        ``None`` is logged and dropped by the orchestrator.
+
+    Raises
+    ------
+    DataIntegrityError
+        The table has no ``group_analyzed`` or no ``timepoint_analyzed`` column, or holds an
+        empty p- or q-value.  The run stops; the file is never skipped.
+
+    Example
+    -------
+    A between-groups CMH table of a two-timepoint run, genome M1, three sites per
+    timepoint ("pre": q = 0.01, 0.50, 0.90; "post": q = 0.01, 0.02, 0.90), threshold 0.05:
+    ``sig`` has 3 rows (1 "pre", 2 "post"), ``universe`` 2 rows and ``cell_stats`` 2 rows
+    (3 sites each, 1 and 2 significant).  ``group_analyzed`` is "" on every one of them.
     """
     comparison, group_pair = parse_comparison(file_path)
     try:
@@ -357,14 +403,22 @@ def harvest_significant_sites(
         )
         return None
 
+    # The two name columns are part of what makes a cell.  A table without one of them
+    # cannot be rolled up correctly, so the run stops here (this is not a skippable file).
+    missing_names = [c for c in GROUP_AND_TIMEPOINT_COLS if c not in header_cols]
+    if missing_names:
+        raise DataIntegrityError(
+            f"{file_path}: missing column(s) {missing_names}. Every p_value_summary table "
+            f"carries 'group_analyzed' and 'timepoint_analyzed'; columns found: {header_cols}"
+        )
+
     usecols = [c for c in WANTED_COLS if c in header_cols]
-    has_ga = "group_analyzed" in usecols
     suffix = across_time_suffix_for(file_path)
 
     # Collect the significant slice of each chunk; concat once at the end (cheap, the
-    # surviving rows are few). Separately, track every (test_type, group_analyzed) the file
-    # contains -- even rows that are NOT significant -- so the pivot can keep a 0-column for
-    # a combo that was tested but had no q<threshold site.
+    # surviving rows are few). Separately, track every (test_type, group_analyzed,
+    # timepoint_analyzed) the file contains -- even rows that are NOT significant -- so the
+    # pivot can keep a 0-column for a combo that was tested but had no q<threshold site.
     # Cell stats need both a test label and raw p; without either we can still produce the
     # significant-site tables, just not the per-cell heatmap aggregates for this file.
     can_cell = "test_type" in usecols and "min_p_value" in usecols
@@ -379,17 +433,22 @@ def harvest_significant_sites(
             usecols=usecols,
             chunksize=CHUNKSIZE,
             low_memory=False,
+            # Names, never numbers: a group or timepoint called "20" stays "20".
+            dtype={col: str for col in GROUP_AND_TIMEPOINT_COLS},
         ):
             # Refuse to summarize past corrupt p-values -- fail loud, do not silently miscount.
             _assert_no_na_values(chunk, file_path)
+            # An empty cell is read as missing; turn it back into "" once, here, so the
+            # significant rows, the tested combos and the cell stats all see the same text
+            # (a missing value in a groupby key would otherwise need special care).
+            for col in GROUP_AND_TIMEPOINT_COLS:
+                chunk[col] = chunk[col].fillna("").astype(str)
             if "test_type" in chunk.columns:
-                cols = ["test_type"] + (["group_analyzed"] if has_ga else [])
-                for rec in (
+                cols = ["test_type", *GROUP_AND_TIMEPOINT_COLS]
+                for tt, ga, ta in (
                     chunk[cols].drop_duplicates().itertuples(index=False, name=None)
                 ):
-                    tt = rec[0]
-                    ga = rec[1] if has_ga else ""
-                    seen_combos.add((str(tt), "" if pd.isna(ga) else str(ga)))
+                    seen_combos.add((str(tt), ga, ta))
             hits = chunk[chunk["q_value"] < q_threshold]
             if not hits.empty:
                 kept_chunks.append(hits)
@@ -416,13 +475,6 @@ def harvest_significant_sites(
     sig["comparison"] = comparison
     sig["group_pair"] = group_pair
 
-    # `group_analyzed` may be absent (two-sample tests) -> normalize to "" so every row
-    # has the column and grouping keys line up across test families.
-    if "group_analyzed" not in sig.columns:
-        sig["group_analyzed"] = ""
-    else:
-        sig["group_analyzed"] = sig["group_analyzed"].fillna("")
-
     # gene_id arrives with trailing spaces in some AlleleFlux outputs; "" == intergenic.
     if "gene_id" in sig.columns:
         sig["gene_id"] = sig["gene_id"].fillna("").astype(str).str.strip()
@@ -439,23 +491,25 @@ def harvest_significant_sites(
         if col not in sig.columns:
             sig[col] = ""
 
-    # Universe of tested (comparison, test_type, group_analyzed) combos, with the same
-    # across_time relabel applied so it lines up with the significant rows' labels.
+    # Universe of tested (comparison, test_type, group_analyzed, timepoint_analyzed) combos,
+    # with the same across_time relabel applied so it lines up with the significant rows'
+    # labels.
     universe = pd.DataFrame(
         [
             (
                 comparison,
                 tt + suffix if (suffix and not tt.endswith(suffix)) else tt,
                 ga,
+                ta,
             )
-            for tt, ga in seen_combos
+            for tt, ga, ta in seen_combos
         ],
-        columns=["comparison", "test_type", "group_analyzed"],
+        columns=UNIVERSE_COLS,
     ).drop_duplicates(ignore_index=True)
 
     # --- Per-cell stats: merge the chunk partials, annotate, relabel across_time ----------
     if cell_partials:
-        cell_keys = ["period", "test_type", "group_analyzed", "mag_id"]
+        cell_keys = ["period", "test_type", *GROUP_AND_TIMEPOINT_COLS, "mag_id"]
         cell = (
             pd.concat(cell_partials, ignore_index=True)
             .groupby(cell_keys, dropna=False)
@@ -483,7 +537,8 @@ def harvest_significant_sites(
 
 def build_mag_counts_long(sig_sites: pd.DataFrame) -> pd.DataFrame:
     """
-    Collapse the per-site table into per-(comparison, test, group, MAG) significant counts.
+    Collapse the per-site table into per-(comparison, test, group, timepoint, MAG)
+    significant counts.
 
     This is output 1a: one tidy row per cell with an ``n_sig_sites`` column. "Keep separate
     per comparison and test" lives here -- we group by every dimension in GROUP_DIMS plus
@@ -509,14 +564,18 @@ def build_mag_counts_long(sig_sites: pd.DataFrame) -> pd.DataFrame:
     return long_counts
 
 
-def _pivot_col_label(comparison, test_type, group_analyzed) -> str:
+def _pivot_col_label(comparison, test_type, group_analyzed, timepoint_analyzed) -> str:
     """Join the non-empty dimensions into one flat pivot column header.
 
-    e.g. ``5mo_22mo-40_AL|single_sample_tTest|1D`` or, with no group_analyzed,
-    ``5mo_22mo-40_AL|two_sample_unpaired_tTest``.
+    Examples (empty parts are left out, so a label never has a dangling ``|``):
+        one-group test on group 1D   -> ``5mo_22mo-40_AL|single_sample_tTest|1D``
+        CMH between groups at 22mo   -> ``5mo_22mo-40_AL|CMH|22mo``
+        unpaired between-group test  -> ``5mo_22mo-40_AL|two_sample_unpaired_tTest``
     """
     return "|".join(
-        str(v) for v in (comparison, test_type, group_analyzed) if str(v) != ""
+        str(v)
+        for v in (comparison, test_type, group_analyzed, timepoint_analyzed)
+        if str(v) != ""
     )
 
 
@@ -524,11 +583,11 @@ def build_mag_counts_pivot(
     long_counts: pd.DataFrame, universe: pd.DataFrame | None = None
 ) -> pd.DataFrame:
     """
-    Reshape the long counts into a scannable MAG x (comparison|test|group) matrix.
+    Reshape the long counts into a scannable MAG x (comparison|test|group|timepoint) matrix.
 
     Output 1b. Cells are the q<threshold counts; a MAG with no significant sites in a given
     column shows 0. When ``universe`` (the set of tested ``(comparison, test_type,
-    group_analyzed)`` combos) is given, every tested combo is kept as a column even if NO
+    group_analyzed, timepoint_analyzed)`` combos) is given, every tested combo is kept as a column even if NO
     MAG had a significant site there -- so the matrix shows a 0-column rather than silently
     omitting a test that was run. A flat ``|``-joined header per cell loads cleanly into a
     spreadsheet (vs an awkward multi-index pivot).
@@ -539,7 +598,10 @@ def build_mag_counts_pivot(
         labeled = long_counts.copy()
         labeled["col_label"] = labeled.apply(
             lambda r: _pivot_col_label(
-                r["comparison"], r["test_type"], r["group_analyzed"]
+                r["comparison"],
+                r["test_type"],
+                r["group_analyzed"],
+                r["timepoint_analyzed"],
             ),
             axis=1,
         )
@@ -556,7 +618,9 @@ def build_mag_counts_pivot(
     # Keep tested-but-all-zero combos as explicit 0-columns (not silently dropped).
     if universe is not None and not universe.empty:
         for lbl in {
-            _pivot_col_label(r.comparison, r.test_type, r.group_analyzed)
+            _pivot_col_label(
+                r.comparison, r.test_type, r.group_analyzed, r.timepoint_analyzed
+            )
             for r in universe.itertuples(index=False)
         }:
             if lbl and lbl not in pivot.columns:
@@ -572,7 +636,7 @@ def build_mag_cell_stats_long(cell_stats: pd.DataFrame) -> pd.DataFrame:
     Finish the per-cell stats: merge across files and derive the two significance percentages.
 
     ``harvest_significant_sites`` returns one cell-stats frame per file; the orchestrator
-    concatenates them. A heatmap cell ``(comparison, test, group, MAG)`` lives in exactly one
+    concatenates them. A heatmap cell ``(comparison, test, group, timepoint, MAG)`` lives in exactly one
     file, so the groupby here is normally a no-op, but it is defensive: if a cell were ever
     split across files the counts sum and the min p/q min-combine correctly.
 
@@ -600,8 +664,8 @@ def build_mag_cell_stats_long(cell_stats: pd.DataFrame) -> pd.DataFrame:
     agg["pct_sig_q"] = (100.0 * agg["n_sig_q"] / safe_total).fillna(0.0)
 
     agg = agg.sort_values(
-        ["comparison", "test_type", "group_analyzed", "pct_sig_q"],
-        ascending=[True, True, True, False],
+        ["comparison", "test_type", *GROUP_AND_TIMEPOINT_COLS, "pct_sig_q"],
+        ascending=[True, True, True, True, False],
     ).reset_index(drop=True)
     return agg[CELL_STATS_COLS]
 
@@ -614,7 +678,9 @@ def drop_empty_cells(cell_long: pd.DataFrame, mode: str = "none") -> pd.DataFram
     significance. Modes:
       * ``none``        -> return unchanged (matches the reference figure, which shows all).
       * ``comparisons`` -> drop every row whose ``comparison`` summed to zero significant sites.
-      * ``tests``       -> drop every row whose ``(test_type, group_analyzed)`` summed to zero.
+      * ``tests``       -> drop every row whose ``(test_type, group_analyzed,
+                           timepoint_analyzed)`` summed to zero (each timepoint of a
+                           between-groups CMH is judged on its own).
       * ``both``        -> apply both prunings.
 
     Pruning uses ``groupby(...).transform("sum")`` so the decision is made on the WHOLE group
@@ -628,7 +694,7 @@ def drop_empty_cells(cell_long: pd.DataFrame, mode: str = "none") -> pd.DataFram
         out = out[keep]
     if mode in ("tests", "both"):
         keep = (
-            out.groupby(["test_type", "group_analyzed"], dropna=False)[
+            out.groupby(["test_type", *GROUP_AND_TIMEPOINT_COLS], dropna=False)[
                 "n_sig_q"
             ].transform("sum")
             > 0
@@ -645,9 +711,10 @@ def round_up_the_significant_sites(
     parallel, and stitch the results into one per-site DataFrame.
 
     Returns ``(all_sites, universe, cell_stats)`` -- the concatenated per-site table (possibly
-    empty), the deduped set of tested ``(comparison, test_type, group_analyzed)`` combos (for
-    keeping 0-columns in the pivot), and the concatenated per-cell stats (one row per
-    comparison/test/group/MAG, including zero-significant MAGs; columns = CELL_AGG_COLS).
+    empty), the deduped set of tested ``(comparison, test_type, group_analyzed,
+    timepoint_analyzed)`` combos (for keeping 0-columns in the pivot), and the concatenated
+    per-cell stats (one row per comparison/test/group/timepoint/MAG, including
+    zero-significant MAGs; columns = CELL_AGG_COLS).
     Raises SystemExit(1) if no input files are found at all -- that almost always means
     ``--input-dir`` is wrong.
     """
@@ -694,7 +761,7 @@ def round_up_the_significant_sites(
     universe = (
         pd.concat(combo_frames, ignore_index=True).drop_duplicates(ignore_index=True)
         if combo_frames
-        else pd.DataFrame(columns=["comparison", "test_type", "group_analyzed"])
+        else pd.DataFrame(columns=UNIVERSE_COLS)
     )
     cell_stats = (
         pd.concat(cell_frames, ignore_index=True)
@@ -713,7 +780,7 @@ def round_up_the_significant_sites(
     logger.info(
         f"Collected {len(all_sites):,} significant site-rows (q < {q_threshold}) "
         f"across {all_sites['mag_id'].nunique()} MAG(s); "
-        f"{len(universe)} tested test_type×group combo(s); "
+        f"{len(universe)} tested test_type×group×timepoint combo(s); "
         f"{len(cell_stats):,} per-cell stat rows."
     )
     return all_sites, universe, cell_stats

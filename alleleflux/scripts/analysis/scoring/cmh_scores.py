@@ -23,9 +23,10 @@ Usage with combined file:
     --tp1-name time1 --tp2-name time2 \
     --focus time1 [--threshold 0.05] [--output-sites diff_sites.tsv]
 
-Note: When using --combined-file, the file must contain a 'time' column with values
-      matching the specified timepoint names (--tp1-name and --tp2-name).
+Note: When using --combined-file, the file must contain a 'timepoint_analyzed' column
+      with values matching the specified timepoint names (--tp1-name and --tp2-name).
 """
+
 import argparse
 import logging
 
@@ -39,33 +40,66 @@ logger = logging.getLogger(__name__)
 
 def load_cmh_results(file_path, timepoint=None):
     """
-    Load CMH results from TSV or TSV.GZ file into a pandas DataFrame.
+    Load CMH results from a TSV or TSV.GZ file, optionally one timepoint of it.
+
+    A between-groups CMH table of a longitudinal run holds the rows of BOTH
+    timepoints; the column ``timepoint_analyzed`` says which timepoint a row
+    belongs to.  With ``timepoint`` given, only that timepoint's rows are kept.
 
     Parameters:
         file_path (str): Path to the CMH results file.
-        timepoint (str, optional): If provided, will filter the dataframe to this timepoint value.
-            Used when loading from a combined file with multiple timepoints.
+        timepoint (str, optional): keep only the rows whose
+            ``timepoint_analyzed`` equals this name.  Used with a combined file.
+            ``None`` (separate-files mode) keeps every row.
 
     Returns:
-        pd.DataFrame: DataFrame containing CMH results, filtered by timepoint if specified.
+        pd.DataFrame: the CMH rows, filtered by timepoint if one was given.
+        The table is EMPTY when no site was tested at that timepoint (for
+        example too few replicates there); ``main`` then writes score 0.
+
+    Raises:
+        ValueError: a timepoint was given but the table has no
+            ``timepoint_analyzed`` column.  Scoring the unfiltered table would
+            mix the two timepoints, so it is refused.
+
+    Example (combined file, four rows):
+        position 10 pre, position 20 pre, position 10 post, position 20 post
+        ``timepoint="post"``  -> the two "post" rows
+        ``timepoint="later"`` -> an empty table (plus a warning that names the
+                                  timepoints the file does hold)
     """
     logger.info(f"Loading CMH results from {file_path}")
-    df = pd.read_csv(file_path, sep="\t")
+    # The two columns are names, never numbers: read as text, a timepoint called
+    # "20" would otherwise become the number 20 and match no "20" asked for.
+    # ``dtype`` ignores a name that is not a column, so this is safe for any table.
+    df = pd.read_csv(
+        file_path,
+        sep="\t",
+        dtype={"group_analyzed": str, "timepoint_analyzed": str},
+    )
 
-    if timepoint is not None:
-        if "time" in df.columns:
-            available_timepoints = df["time"].unique().tolist()
-            logger.info(f"Filtering results to timepoint: {timepoint}")
-            df = df[df["time"] == timepoint].copy()
-            if df.empty:
-                logger.warning(
-                    f"No data found for timepoint '{timepoint}' in file {file_path}. "
-                    f"Available timepoints: {available_timepoints}"
-                )
-        else:
-            logger.warning(
-                f"Timepoint '{timepoint}' specified but 'time' column not found in {file_path}"
-            )
+    if timepoint is None:
+        return df
+
+    if "timepoint_analyzed" not in df.columns:
+        raise ValueError(
+            f"{file_path} has no 'timepoint_analyzed' column, so its rows cannot be "
+            f"narrowed to timepoint '{timepoint}'. Columns found: {list(df.columns)}"
+        )
+
+    # An empty cell (a table that is not split by timepoint) is read as missing;
+    # it is turned back into the empty string so the comparison is text to text.
+    timepoint_of_row = df["timepoint_analyzed"].fillna("").astype(str)
+    available_timepoints = sorted(timepoint_of_row.unique())
+    logger.info(f"Filtering results to timepoint: {timepoint}")
+    df = df[timepoint_of_row == str(timepoint)].copy()
+    if df.empty:
+        # Not an error: no site was tested at this timepoint.  ``main`` reports
+        # the genome with score 0 and the combine rule lists it.
+        logger.warning(
+            f"No data found for timepoint '{timepoint}' in file {file_path}. "
+            f"Available timepoints: {available_timepoints}"
+        )
 
     return df
 
@@ -143,7 +177,7 @@ def main():
     input_group.add_argument(
         "--combined-file",
         help="Path to combined CMH output file containing data for both timepoints. "
-        "The file must contain a 'time' column with values matching --tp1-name and --tp2-name.",
+        "The file must contain a 'timepoint_analyzed' column with values matching --tp1-name and --tp2-name.",
     )
 
     # Option 2: Separate files for each timepoint (existing behavior)
@@ -208,7 +242,7 @@ def main():
 
     # Load CMH results into DataFrames based on input mode
     if args.combined_file:
-        # Using a combined file with 'time' column
+        # Using a combined file with a 'timepoint_analyzed' column
         logger.info(f"Using combined file mode: {args.combined_file}")
         df1 = load_cmh_results(args.combined_file, timepoint=args.tp1_name)
         df2 = load_cmh_results(args.combined_file, timepoint=args.tp2_name)

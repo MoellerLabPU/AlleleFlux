@@ -855,6 +855,9 @@ major = get_major_allele(row, "G")  # Returns "T" (clear winner)
 
 Columns are picked by name, so extra columns are ignored. Several tables can be given; their significant sites are united.
 
+**Other columns of the table (not read):**
+- `timepoint_analyzed`: The row's timepoint, filled only for the between-groups CMH test on longitudinal data (one row per site and timepoint, `group_analyzed` empty)
+
 **Example:**
 ```text
 mag_id	contig	position	gene_id	test_type	min_p_value	q_value

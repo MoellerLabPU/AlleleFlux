@@ -40,17 +40,28 @@ def _write_scores(directory, name, rows, score_col):
 
 
 def _cell_stats(rows):
-    """rows: (test_type, group_analyzed or None, mag, min_q)."""
+    """rows: (test_type, group_analyzed or None, mag, min_q); no timepoint
+    (``timepoint_analyzed`` is empty, as for every test except CMH between groups)."""
+    return _cell_stats_with_timepoint([(t, g, None, m, q) for t, g, m, q in rows])
+
+
+def _cell_stats_with_timepoint(rows):
+    """rows: (test_type, group_analyzed or None, timepoint_analyzed or None, mag, min_q).
+
+    Example: ``("CMH", None, "end", "M1", 0.01)`` is the between-groups CMH cell
+    of timepoint "end" for genome M1, whose smallest q is 0.01.
+    """
     return pd.DataFrame(
         [
             {
                 "comparison": CMP,
                 "test_type": t,
                 "group_analyzed": g,
+                "timepoint_analyzed": tp,
                 "mag_id": m,
                 "min_q_value": q,
             }
-            for t, g, m, q in rows
+            for t, g, tp, m, q in rows
         ]
     )
 
@@ -171,11 +182,81 @@ class TestResolveFamily(unittest.TestCase):
         self.assertEqual(
             [c.label for c in div], ["divergence (end)", "divergence (pre)"]
         )
+        # the focus timepoint is the cell's TIMEPOINT; a between-groups cell is
+        # about no single group, so its group is empty
         self.assertEqual(
-            [(c.test_type, c.group_analyzed) for c in div],
-            [("CMH", "end"), ("CMH", "pre")],
+            [(c.test_type, c.group_analyzed, c.timepoint_analyzed) for c in div],
+            [("CMH", "", "end"), ("CMH", "", "pre")],
         )
         self.assertEqual(fam.cells[0].test_type, "CMH_across_time")
+        # a within-group cell: the group, and no timepoint
+        self.assertEqual(
+            (fam.cells[0].group_analyzed, fam.cells[0].timepoint_analyzed),
+            ("treatment", ""),
+        )
+
+    def test_cmh_without_focus_file_has_an_empty_timepoint(self):
+        _write_scores(
+            self.dir,
+            f"scores_cmh_across_time-{CMP}_treatment-MAGs.tsv",
+            [("M1", "P1", 1, 9)],
+            "score_CMH (%)",
+        )
+        fam = resolve_family(self.dir, CMP, ["treatment", "control"], "cmh")
+        div = [c for c in fam.cells if c.kind == "divergence"]
+        self.assertEqual(
+            [(c.test_type, c.group_analyzed, c.timepoint_analyzed) for c in div],
+            [("CMH", "", "")],
+        )
+        self.assertIsNone(div[0].score_file)
+
+
+class TestCmhTimepointCells(unittest.TestCase):
+    """A between-groups CMH summary has two rows per genome, one per timepoint.
+    Each divergence cell must read the smallest q of ITS timepoint.
+
+    Genome M1: timepoint "end" smallest q 0.01, timepoint "pre" smallest q 0.5.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        for group in ("treatment", "control"):
+            _write_scores(
+                self.dir,
+                f"scores_cmh_across_time-{CMP}_{group}-MAGs.tsv",
+                [("M1", "P1", 4, 100)],
+                "score_CMH (%)",
+            )
+        for focus in ("end", "pre"):
+            _write_scores(
+                self.dir,
+                f"scores_cmh-{CMP}-MAGs-{focus}.tsv",
+                [("M1", "P1", 7, 100)],
+                "score_CMH (%)",
+            )
+        self.fam = resolve_family(self.dir, CMP, ["treatment", "control"], "cmh")
+        self.cs = _cell_stats_with_timepoint(
+            [
+                ("CMH_across_time", "treatment", None, "M1", 0.2),
+                ("CMH_across_time", "control", None, "M1", 0.3),
+                ("CMH", None, "end", "M1", 0.01),
+                ("CMH", None, "pre", "M1", 0.5),
+            ]
+        )
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def test_each_divergence_cell_reads_its_own_timepoint(self):
+        data = load_family(self.fam, self.cs, CMP)
+        self.assertEqual(data.min_q.loc["M1", "divergence (end)"], 0.01)
+        self.assertEqual(data.min_q.loc["M1", "divergence (pre)"], 0.5)
+        self.assertEqual(data.min_q.loc["M1", "treatment parallelism"], 0.2)
+        self.assertEqual(data.min_q.loc["M1", "control parallelism"], 0.3)
+
+    def test_cell_table_without_timepoint_column_raises(self):
+        with self.assertRaisesRegex(ValueError, "timepoint_analyzed"):
+            load_family(self.fam, self.cs.drop(columns=["timepoint_analyzed"]), CMP)
 
 
 class TestLoadFamily(unittest.TestCase):

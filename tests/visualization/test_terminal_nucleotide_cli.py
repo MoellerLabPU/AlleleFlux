@@ -179,8 +179,8 @@ def _write_metadata(path):
 
 def _write_sig_sites(path):
     """Significant-sites TSV in the p_value_summary layout (period, mag_id, contig,
-    position, gene_id, test_type, min_p_value, source_file, q_value) with the four
-    planted sites plus the two decoys."""
+    position, gene_id, test_type, group_analyzed, timepoint_analyzed, min_p_value,
+    source_file, q_value) with the four planted sites plus the two decoys."""
     recs = [
         dict(
             period=f"{PRE}_{POST}",
@@ -189,6 +189,8 @@ def _write_sig_sites(path):
             position=pos,
             gene_id=f"{MAG}_{CONTIG}_gene1",
             test_type=TEST_TYPE,
+            group_analyzed="",
+            timepoint_analyzed="",
             min_p_value=0.001,
             source_file=f"{MAG}_two_sample_paired.tsv.gz",
             q_value=0.01,
@@ -204,6 +206,8 @@ def _write_sig_sites(path):
             position=POS_DECOY,
             gene_id=f"{MAG}_{CONTIG}_gene1",
             test_type=TEST_TYPE,
+            group_analyzed="",
+            timepoint_analyzed="",
             min_p_value=0.2,
             source_file=f"{MAG}_two_sample_paired.tsv.gz",
             q_value=0.5,
@@ -218,6 +222,8 @@ def _write_sig_sites(path):
             position=5,
             gene_id=f"{DECOY_MAG}_c9_gene1",
             test_type="CMH",
+            group_analyzed="",
+            timepoint_analyzed=POST,
             min_p_value=0.001,
             source_file=f"{DECOY_MAG}_cmh.tsv.gz",
             q_value=0.001,

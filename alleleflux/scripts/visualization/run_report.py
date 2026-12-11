@@ -152,14 +152,32 @@ def cell_significance(
 ) -> pd.DataFrame:
     """Per test cell: MAGs tested, MAGs with >= 1 site with q < threshold, and % of tested.
 
+    A cell is one test on one group and/or at one timepoint: the key is
+    ``(test_type, group_analyzed, timepoint_analyzed)``.  The two timepoints of a
+    between-groups CMH are two cells (group empty, timepoint filled).
+
     A MAG has a site below the threshold exactly when its smallest q is below it.
     Example: three MAGs with min q 0.001, 0.2, 0.049 at 0.05 -> tested 3,
     significant 2, 66.7 %.
+
+    Raises ValueError when ``cell_stats`` lacks ``group_analyzed`` or
+    ``timepoint_analyzed``: without the timepoint, the two CMH timepoints would
+    be counted as one cell.
     """
+    name_cols = ["group_analyzed", "timepoint_analyzed"]
+    for col in name_cols:
+        if col not in cell_stats.columns:
+            raise ValueError(
+                f"the cell summary has no '{col}' column; "
+                f"columns found: {list(cell_stats.columns)}"
+            )
     cs = cell_stats[cell_stats["comparison"] == comparison].copy()
-    cs["group_analyzed"] = cs["group_analyzed"].fillna("").astype(str)
+    # an empty cell is read from the file as missing; a missing value in a
+    # groupby key would drop the row, so it becomes the empty string
+    for col in name_cols:
+        cs[col] = cs[col].fillna("").astype(str)
     cs["sig"] = cs["min_q_value"].astype(float) < q_threshold
-    g = cs.groupby(["test_type", "group_analyzed"], sort=True)
+    g = cs.groupby(["test_type", *name_cols], sort=True)
     out = pd.DataFrame(
         {
             "n_tested": g["mag_id"].nunique(),
@@ -171,6 +189,7 @@ def cell_significance(
         [
             "test_type",
             "group_analyzed",
+            "timepoint_analyzed",
             "n_tested",
             "n_significant",
             "pct_significant",
@@ -372,7 +391,12 @@ def build_context(args: argparse.Namespace) -> dict:
         "significant_sites_mag_cell_stats_long.tsv",
     )
     cell_stats = (
-        pd.read_csv(cs_path, sep="\t", dtype={"group_analyzed": str})
+        pd.read_csv(
+            cs_path,
+            sep="\t",
+            # names, never numbers: a group or timepoint called "20" stays "20"
+            dtype={"group_analyzed": str, "timepoint_analyzed": str},
+        )
         if os.path.exists(cs_path)
         else None
     )

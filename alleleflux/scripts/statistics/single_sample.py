@@ -51,7 +51,8 @@ def perform_one_sample_tests(
     num_tests : number of sites (only for the progress bar).
     output_dir, mag_id : folder and genome name of the output table.
 
-    Output columns, always in this order: contig, gene_id, position, the p-value
+    Output columns, always in this order: contig, gene_id, position,
+    ``group_analyzed`` and ``timepoint_analyzed`` (the group, and an empty timepoint), the p-value
     columns, ``status_tTest_{group}``, ``status_Wilcoxon_{group}``,
     ``num_samples_{group}``, notes.
 
@@ -83,6 +84,11 @@ def perform_one_sample_tests(
                 "contig": contig,
                 "gene_id": gene_id,
                 "position": position,
+                # Which group / timepoint the row is about (text, always
+                # present; see "group_analyzed and timepoint_analyzed" in the
+                # outputs reference).  This test looks at one group over time.
+                "group_analyzed": str(group),
+                "timepoint_analyzed": "",
                 **p_values,
                 # One label per test saying where the site's smallest p-value
                 # came from ("ok" = the test itself, "flat" = written by rule).
