@@ -26,6 +26,7 @@ from tqdm import tqdm
 
 from alleleflux.scripts.utilities.cache_io import cache_samples, load_cache_sites
 from alleleflux.scripts.utilities.logging_config import setup_logging
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 logger = logging.getLogger(__name__)
 
@@ -247,7 +248,9 @@ def process_samples_parallel(
         f"Reading {len(jobs)} cache file(s) for {len(metadata_df)} samples "
         f"with {n_workers} worker(s)..."
     )
-    with multiprocessing.Pool(processes=n_workers) as pool:
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(processes=n_workers) as pool:
         loaded = list(
             tqdm(
                 pool.imap_unordered(load_timepoint_rows, jobs),

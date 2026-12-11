@@ -42,6 +42,7 @@ from tqdm import tqdm
 
 from alleleflux.scripts.utilities.logging_config import setup_logging
 from alleleflux.scripts.utilities.utilities import extract_mag_id, load_mag_mapping
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 logger = logging.getLogger(__name__)
 
@@ -335,8 +336,8 @@ def process_contig_mpileup(args_tuple):
               with total = A + C + G + T (see build_profile_row).
               Example: [('MRGM_0050_contig_2', 88966, 'T', 2, 0, 0, 2, 0)]
     """
-    # Unpack the single args_tuple argument (required by multiprocessing.Pool.imap
-    # which can only pass one argument per worker call).
+    # Unpack the single args_tuple argument (the pool's imap_unordered passes
+    # exactly one argument per worker call).
     (
         contig_name,
         bam_path,
@@ -823,9 +824,11 @@ def main():
 
     # --- Process all MAGs: Change 5 (mpileup subprocess) + Change 4 (streamed output) ---
     #
-    # Pool is created once outside the MAG loop so workers are reused across MAGs.
-    # Creating a new Pool per MAG would add ~0.5 s of fork/exec overhead × 1,524 MAGs.
-    with mp.Pool(processes=num_processes) as pool:
+    # The pool is created once outside the MAG loop so workers are reused across MAGs.
+    # Creating a new pool per MAG would add ~0.5 s of fork/exec overhead × 1,524 MAGs.
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(processes=num_processes) as pool:
         for mag_name in tqdm(
             mag_contigs, total=len(mag_contigs), desc="Processing MAGs"
         ):
@@ -839,8 +842,8 @@ def main():
             os.makedirs(outDir, exist_ok=True)
             outPath = os.path.join(outDir, f"{sampleID}_{mag_name}_profiled.tsv.gz")
 
-            # Pack all arguments into tuples because multiprocessing.Pool.imap
-            # can only pass a single argument to each worker function.
+            # Pack all arguments into tuples because the pool's imap_unordered
+            # passes a single argument to each worker function.
             contig_args = [
                 (
                     contig,

@@ -32,7 +32,7 @@ Use Cases:
 
 import argparse
 import logging
-from multiprocessing import Pool, cpu_count
+from multiprocessing import cpu_count
 from pathlib import Path
 from typing import Dict, Set, Tuple
 
@@ -54,6 +54,7 @@ from alleleflux.scripts.utilities.utilities import (
     load_mag_mapping,
     load_mag_metadata_file,
 )
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 logger = logging.getLogger(__name__)
 
@@ -448,7 +449,9 @@ def process_mag(args):
     )
 
     # Process samples in parallel
-    with Pool(
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(
         processes=num_procs,
         initializer=init_worker,
         initargs=(

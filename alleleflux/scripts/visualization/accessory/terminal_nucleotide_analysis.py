@@ -29,6 +29,7 @@ from tqdm import tqdm
 
 from alleleflux.scripts.utilities.cache_io import cache_samples, load_cache_sites
 from alleleflux.scripts.utilities.logging_config import setup_logging
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 logger = logging.getLogger(__name__)
 
@@ -1053,7 +1054,9 @@ def main():
 
     # Process MAGs in parallel using multiprocessing
     all_results = []
-    with multiprocessing.Pool(processes=effective_cpus) as pool:
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(processes=effective_cpus) as pool:
         # Use functools.partial to bind shared arguments to top-level worker function
         # This ensures the worker is picklable on macOS/Windows (spawn start method)
         func = partial(

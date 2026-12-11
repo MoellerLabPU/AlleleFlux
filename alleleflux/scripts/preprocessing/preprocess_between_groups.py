@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import time
-from multiprocessing import Pool, cpu_count
+from multiprocessing import cpu_count
 
 import numpy as np
 import pandas as pd
@@ -14,6 +14,7 @@ from tqdm import tqdm
 import alleleflux.scripts.utilities.supress_warning as supress_warning
 from alleleflux.scripts.utilities.logging_config import setup_logging
 from alleleflux.scripts.utilities.utilities import load_allele_freq_inputs
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 NUCLEOTIDES = ["A_frequency", "T_frequency", "G_frequency", "C_frequency"]
 
@@ -240,16 +241,16 @@ def filter_sites_parallel(grouped, alpha, filter_type, cpus, data_type="longitud
         # then left imap_unordered deadlocked. Shipping a handful of short
         # arrays per site keeps peak memory bounded.
         for (contig, position), group_df in grouped:
-            site_values = {
-                nuc: group_df[col].values for nuc, col in nuc_cols.items()
-            }
+            site_values = {nuc: group_df[col].values for nuc, col in nuc_cols.items()}
             yield ((contig, position), site_values, alpha, filter_type)
 
     n_sites = grouped.ngroups
     # Batch tasks so 1.7M-site MAGs don't pay per-task IPC overhead. Correctness
     # is independent of chunksize (results are reduced order-independently).
     chunksize = max(1, min(1000, (n_sites // (cpus * 8)) or 1))
-    with Pool(processes=cpus) as pool:
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(processes=cpus) as pool:
         results = list(
             tqdm(
                 pool.imap_unordered(

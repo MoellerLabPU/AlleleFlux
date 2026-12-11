@@ -254,7 +254,8 @@ SITE_FILTER = SiteDepthFilter()
 def init_worker(metadata, data_type, site_filter=None):
     """Initialise each worker process with shared, read-only state.
 
-    Called as the ``initializer`` argument of ``multiprocessing.Pool``.
+    Called as the ``initializer`` argument of the worker pool (``WorkerPool``
+    in ``utilities/worker_pool.py``).
     Both ``allele_freq_cache.py`` and (previously) ``allele_freq.py`` use
     this to avoid pickling the potentially-large ``metadata`` dict on every
     ``imap_unordered`` call.

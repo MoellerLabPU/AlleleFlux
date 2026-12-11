@@ -72,6 +72,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from alleleflux.scripts.utilities.logging_config import setup_logging
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 logger = logging.getLogger(__name__)
 
@@ -827,7 +828,7 @@ def process_metadata_file_worker(
     """
     Worker function to process a single metadata file in parallel.
 
-    This function is designed to be called by multiprocessing.Pool workers.
+    This function is designed to be called by the workers of the worker pool.
     It processes one MAG metadata file, computes coverage statistics, and saves the output.
 
     Args:
@@ -966,7 +967,9 @@ def main():
         output_dir=args.output_dir,
         qc_dir=args.qc_dir,
     )
-    with multiprocessing.Pool(processes=num_cpus) as pool:
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(processes=num_cpus) as pool:
         for _ in tqdm(
             pool.imap_unordered(worker, metadata_files),
             total=num_files,

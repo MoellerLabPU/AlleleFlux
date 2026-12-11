@@ -66,7 +66,7 @@ import logging
 import re
 import sys
 import time
-from multiprocessing import Pool, cpu_count
+from multiprocessing import cpu_count
 from pathlib import Path
 
 import pandas as pd
@@ -85,6 +85,7 @@ from alleleflux.scripts.utilities.site_depth_filter import (
     add_site_depth_filter_args,
     site_depth_filter_from_args,
 )
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 logger = logging.getLogger(__name__)
 
@@ -364,7 +365,9 @@ def main():
     site_filter = site_depth_filter_from_args(args)
     logger.info(f"site-depth filter: {site_filter}")
     try:
-        with Pool(
+        # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+        # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+        with WorkerPool(
             processes=n_proc,
             initializer=init_worker,  # broadcasts metadata_dict + DATA_TYPE + the site filter
             initargs=(metadata_dict, args.data_type, site_filter),

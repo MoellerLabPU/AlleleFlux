@@ -30,7 +30,7 @@ Author: AlleleFlux Development Team
 import argparse
 import logging
 import sys
-from multiprocessing import Pool, cpu_count
+from multiprocessing import cpu_count
 from pathlib import Path
 
 import pandas as pd
@@ -54,6 +54,7 @@ from alleleflux.scripts.utilities.utilities import (
     load_mag_mapping,
     load_mag_metadata_file,
 )
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 logger = logging.getLogger(__name__)
 
@@ -459,7 +460,7 @@ def main():
     #   sample_tuples: [(sample_id, profile_path, mag_id, breadth, cov), ...]
     #
     # We merge ALL per-MAG metadata_dicts into one combined dict (sample_ids
-    # are globally unique) and build a flat task list so the Pool dispatches
+    # are globally unique) and build a flat task list so the pool dispatches
     # at the sample level, giving perfect work-stealing across MAGs of
     # different sizes.
     combined_metadata = {}  # sample_id -> metadata row
@@ -513,7 +514,9 @@ def main():
     # The large dicts (combined_metadata, mag_size_dict, contig_length_dict,
     # contig_to_mag_global, mag_to_contigs_global) are sent ONCE per worker via
     # the initializer, not once per task.
-    with Pool(
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(
         processes=n_workers,
         initializer=init_worker,
         initargs=(
