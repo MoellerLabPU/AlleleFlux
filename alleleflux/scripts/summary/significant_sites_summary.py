@@ -91,6 +91,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from alleleflux.scripts.utilities.logging_config import setup_logging
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ class DataIntegrityError(ValueError):
     skipped.
     """
 
+
 # --------------------------------------------------------------------------------------
 # Column contract
 # --------------------------------------------------------------------------------------
@@ -116,7 +118,13 @@ REQUIRED_COLS = ["mag_id", "q_value"]
 # RAW p as well as by FDR-corrected q -- the heatmap's "% of sites p<0.05" panel uses raw p,
 # the "min BH-corrected p-value" panel uses q. It is NOT added to the per-site detail table.
 OPTIONAL_COLS = [
-    "period", "contig", "position", "gene_id", "test_type", "group_analyzed", "min_p_value",
+    "period",
+    "contig",
+    "position",
+    "gene_id",
+    "test_type",
+    "group_analyzed",
+    "min_p_value",
 ]
 WANTED_COLS = REQUIRED_COLS + OPTIONAL_COLS
 
@@ -144,16 +152,37 @@ GROUP_DIMS = ["comparison", "period", "group_pair", "test_type", "group_analyzed
 # (the dim rows the reference figure still shows). Feeds both heatmap panels:
 #   pct_sig_p / pct_sig_q -> "% of sites significant"; min_q_value (+ stars) -> "min BH p".
 CELL_STATS_COLS = [
-    "comparison", "period", "group_pair", "test_type", "group_analyzed", "mag_id",
-    "n_total_sites", "n_sig_p", "n_sig_q", "pct_sig_p", "pct_sig_q",
-    "min_p_value", "min_q_value",
+    "comparison",
+    "period",
+    "group_pair",
+    "test_type",
+    "group_analyzed",
+    "mag_id",
+    "n_total_sites",
+    "n_sig_p",
+    "n_sig_q",
+    "pct_sig_p",
+    "pct_sig_q",
+    "min_p_value",
+    "min_q_value",
 ]
 
 # Per-cell aggregate columns BEFORE percentages are derived (what harvest accumulates and
 # returns; build_mag_cell_stats_long adds pct_sig_p / pct_sig_q on top).
-CELL_AGG_KEYS = ["comparison", "period", "group_pair", "test_type", "group_analyzed", "mag_id"]
+CELL_AGG_KEYS = [
+    "comparison",
+    "period",
+    "group_pair",
+    "test_type",
+    "group_analyzed",
+    "mag_id",
+]
 CELL_AGG_COLS = CELL_AGG_KEYS + [
-    "n_total_sites", "n_sig_p", "n_sig_q", "min_p_value", "min_q_value",
+    "n_total_sites",
+    "n_sig_p",
+    "n_sig_q",
+    "min_p_value",
+    "min_q_value",
 ]
 
 # Rows per read chunk. Bounds each worker's peak memory to ~tens of MB regardless of file
@@ -221,8 +250,9 @@ def _assert_no_na_values(chunk: pd.DataFrame, file_path: Path) -> None:
     ``min_p_value < thr`` are both False for NA (so the site is miscounted as NON-significant
     in the numerator), while ``n_total_sites`` uses ``size`` and still counts it in the
     denominator -- deflating the percentage and hiding the problem. ``p_value_summary.py``
-    already drops NA ``min_p_value`` rows upstream, so any NA here means the source is wrong;
-    we stop rather than emit confidently-wrong numbers. Checked per chunk so we fail on the
+    refuses a test table with an empty p-value upstream (it stops instead of dropping rows),
+    so any NA here means the source is wrong; we stop rather than emit confidently-wrong
+    numbers. Checked per chunk so we fail on the
     first bad chunk with the offending file named.
     """
     for col in ("q_value", "min_p_value"):
@@ -231,8 +261,8 @@ def _assert_no_na_values(chunk: pd.DataFrame, file_path: Path) -> None:
             if n_na:
                 raise DataIntegrityError(
                     f"{file_path.name}: found {n_na} NA value(s) in column '{col}'. "
-                    f"q_value/min_p_value must be non-NA (upstream p_value_summary.py drops "
-                    f"NA rows) -- investigate the source file before summarizing."
+                    f"q_value/min_p_value must be non-NA (upstream p_value_summary.py refuses "
+                    f"empty p-values) -- investigate the source file before summarizing."
                 )
 
 
@@ -280,7 +310,7 @@ def harvest_significant_sites(
     """
     Read ONE p_value_summary TSV in chunks; return its q<threshold rows AND its tested combos.
 
-    This is the per-file worker that runs in the multiprocessing pool. It never holds the
+    This is the per-file worker that runs in the worker pool. It never holds the
     whole file in memory: each ~1M-row chunk is filtered to significant rows on the spot,
     and only those (usually a handful) are accumulated.
 
@@ -354,7 +384,9 @@ def harvest_significant_sites(
             _assert_no_na_values(chunk, file_path)
             if "test_type" in chunk.columns:
                 cols = ["test_type"] + (["group_analyzed"] if has_ga else [])
-                for rec in chunk[cols].drop_duplicates().itertuples(index=False, name=None):
+                for rec in (
+                    chunk[cols].drop_duplicates().itertuples(index=False, name=None)
+                ):
                     tt = rec[0]
                     ga = rec[1] if has_ga else ""
                     seen_combos.add((str(tt), "" if pd.isna(ga) else str(ga)))
@@ -469,7 +501,9 @@ def build_mag_counts_long(sig_sites: pd.DataFrame) -> pd.DataFrame:
         sig_sites.groupby(GROUP_DIMS + ["mag_id"], dropna=False)
         .size()
         .reset_index(name="n_sig_sites")
-        .sort_values(GROUP_DIMS + ["n_sig_sites"], ascending=[True] * len(GROUP_DIMS) + [False])
+        .sort_values(
+            GROUP_DIMS + ["n_sig_sites"], ascending=[True] * len(GROUP_DIMS) + [False]
+        )
         .reset_index(drop=True)
     )
     return long_counts
@@ -481,7 +515,9 @@ def _pivot_col_label(comparison, test_type, group_analyzed) -> str:
     e.g. ``5mo_22mo-40_AL|single_sample_tTest|1D`` or, with no group_analyzed,
     ``5mo_22mo-40_AL|two_sample_unpaired_tTest``.
     """
-    return "|".join(str(v) for v in (comparison, test_type, group_analyzed) if str(v) != "")
+    return "|".join(
+        str(v) for v in (comparison, test_type, group_analyzed) if str(v) != ""
+    )
 
 
 def build_mag_counts_pivot(
@@ -502,19 +538,18 @@ def build_mag_counts_pivot(
     else:
         labeled = long_counts.copy()
         labeled["col_label"] = labeled.apply(
-            lambda r: _pivot_col_label(r["comparison"], r["test_type"], r["group_analyzed"]),
+            lambda r: _pivot_col_label(
+                r["comparison"], r["test_type"], r["group_analyzed"]
+            ),
             axis=1,
         )
-        pivot = (
-            labeled.pivot_table(
-                index="mag_id",
-                columns="col_label",
-                values="n_sig_sites",
-                aggfunc="sum",
-                fill_value=0,
-            )
-            .reset_index()
-        )
+        pivot = labeled.pivot_table(
+            index="mag_id",
+            columns="col_label",
+            values="n_sig_sites",
+            aggfunc="sum",
+            fill_value=0,
+        ).reset_index()
         # pivot_table names the column axis "col_label"; drop it for a clean TSV.
         pivot.columns.name = None
 
@@ -592,7 +627,12 @@ def drop_empty_cells(cell_long: pd.DataFrame, mode: str = "none") -> pd.DataFram
         keep = out.groupby("comparison")["n_sig_q"].transform("sum") > 0
         out = out[keep]
     if mode in ("tests", "both"):
-        keep = out.groupby(["test_type", "group_analyzed"], dropna=False)["n_sig_q"].transform("sum") > 0
+        keep = (
+            out.groupby(["test_type", "group_analyzed"], dropna=False)[
+                "n_sig_q"
+            ].transform("sum")
+            > 0
+        )
         out = out[keep]
     return out.reset_index(drop=True)
 
@@ -632,7 +672,9 @@ def round_up_the_significant_sites(
     combo_frames: list[pd.DataFrame] = []
     cell_frames: list[pd.DataFrame] = []
     # imap_unordered streams results as workers finish; tqdm shows file-level progress.
-    with multiprocessing.Pool(processes=cpus) as pool:
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(processes=cpus) as pool:
         for result in tqdm(
             pool.imap_unordered(worker, files),
             total=len(files),
@@ -753,7 +795,9 @@ def main():
     #    the per-cell heatmap table (percentages + optional pruning of all-empty cells).
     long_counts = build_mag_counts_long(sig_sites)
     pivot_counts = build_mag_counts_pivot(long_counts, universe=universe)
-    cell_long = drop_empty_cells(build_mag_cell_stats_long(cell_stats), mode=args.drop_empty)
+    cell_long = drop_empty_cells(
+        build_mag_cell_stats_long(cell_stats), mode=args.drop_empty
+    )
 
     # 3. Write all four outputs.
     args.outdir.mkdir(parents=True, exist_ok=True)
@@ -768,9 +812,13 @@ def main():
     cell_long.to_csv(cell_path, sep="\t", index=False)
 
     logger.info(f"Wrote MAG counts (long):  {long_path}  ({len(long_counts):,} rows)")
-    logger.info(f"Wrote MAG counts (pivot): {pivot_path}  ({len(pivot_counts):,} MAG rows)")
+    logger.info(
+        f"Wrote MAG counts (pivot): {pivot_path}  ({len(pivot_counts):,} MAG rows)"
+    )
     logger.info(f"Wrote per-site detail:    {sites_path}  ({len(sig_sites):,} sites)")
-    logger.info(f"Wrote per-cell stats:     {cell_path}  ({len(cell_long):,} cell rows)")
+    logger.info(
+        f"Wrote per-cell stats:     {cell_path}  ({len(cell_long):,} cell rows)"
+    )
     logger.info("Done.")
 
 

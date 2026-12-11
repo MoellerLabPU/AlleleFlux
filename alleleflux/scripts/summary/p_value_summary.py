@@ -40,7 +40,18 @@ from statsmodels.stats.multitest import multipletests
 from tqdm import tqdm
 
 from alleleflux.scripts.utilities.logging_config import setup_logging
-from alleleflux.scripts.utilities.utilities import extract_relevant_columns
+from alleleflux.scripts.utilities.utilities import (
+    STATUS_FLAT,
+    STATUS_OK,
+    STATUS_ZERO_SPREAD,
+    extract_relevant_columns,
+)
+
+# The only labels a written test table may hold (see p_value_or_rule in
+# utilities.py): the test's own p-value, or one written by rule when the test
+# came back empty.  "unexplained" is an in-memory marker of the test steps, which
+# stop before writing; reading it from a table means something went wrong.
+ALLOWED_P_VALUE_STATUSES = (STATUS_OK, STATUS_FLAT, STATUS_ZERO_SPREAD)
 
 # Set up logger for this script
 logger = logging.getLogger(__name__)
@@ -163,20 +174,44 @@ def process_results_file(
         A dictionary with a single key in the format '{test_type}_{timepoint_label}' and a value
         that is a pandas DataFrame containing the processed results. The DataFrame includes columns
         such as 'period', 'mag_id', 'contig', 'position', 'gene_id', 'test_type', 'group_analyzed',
-        'min_p_value', and 'source_file' (only those that exist in the data). Returns an empty dict
-        if the file is empty, no p-value columns are found, or no sites are processed.
+        'min_p_value', 'source_file' (only those that exist in the data) and, always last,
+        'p_value_status'. Returns an empty dict if the file is empty or no p-value columns are found.
+
+    The p-value label
+    -----------------
+    Every test table carries one label column per sub-test, ``status_<sub-test>``, where
+    ``<sub-test>`` is the text after ``p_value_`` in the p-value column names
+    (``A_p_value_LMM_abs`` -> ``status_LMM_abs``; ``A_frequency_p_value_tTest_fat`` ->
+    ``status_tTest_fat``).  It says where the site's p-value came from:
+
+        ok           the test's own p-value
+        flat         the test returned none and nothing changed: p-value 1 by rule
+        zero_spread  the test returned none, no spread inside the groups and the groups
+                     differ: p-value 0 by rule
+
+    The label is copied to the output column ``p_value_status``.  Example: a paired-test
+    site with base p-values (0.04, 0.30, 0.9, 0.9) and ``status_tTest == "ok"`` becomes one
+    row with ``min_p_value == 0.04`` and ``p_value_status == "ok"``.
+
+    No row is ever dropped here and no empty p-value is ever passed on: the test steps
+    stop before writing a table with one, so meeting one means the table is not from the
+    current code or was damaged.
 
     Raises:
     -------
     ValueError
-        If multiple MAG IDs are found in the file when 'mag_id' column is present, or if an unexpected
-        sub-test name is encountered for 'single_sample' test type.
+        - If multiple MAG IDs are found in the file when 'mag_id' column is present.
+        - If an unexpected sub-test name is encountered for 'single_sample' test type.
+        - If a sub-test has no ``status_<sub-test>`` column (names the file and the column).
+        - If any p-value cell of a sub-test is empty (names the file, the sub-test, the
+          number of rows and the first 20 contig / position pairs).
+        - If a status column holds anything other than ok / flat / zero_spread.
 
     Notes:
     ------
     - Assumes the presence of certain columns like 'contig', 'position', 'gene_id' in the input file.
     - For 'single_sample' test type, sub-test names must start with 'tTest_' or 'Wilcoxon_' followed by the group.
-    - Uses logging to warn about empty files, missing p-value columns, or no sites found.
+    - Logs a warning (and returns nothing for the file) on an empty file or one without p-value columns.
     - Dependencies: pandas (pd), Path from pathlib, and custom functions like extract_relevant_columns,
       extract_mag_id_from_filepath, and a logger.
     """
@@ -210,23 +245,45 @@ def process_results_file(
     all_subtest_dfs = []
     # Process each sub-test
     for sub_test_name, p_value_cols in p_value_cols_by_test.items():
+        # --- Checks first: the label column, no empty p-value, known labels ---
+        status_col = f"status_{sub_test_name}"
+        if status_col not in df.columns:
+            raise ValueError(
+                f"{filepath}: column '{status_col}' is missing (test_type={test_type}, "
+                f"sub_test={sub_test_name}). Every test table must carry one label "
+                f"column per sub-test; rerun the test step with the current code."
+            )
+
+        # An empty cell in ANY base's p-value column counts: the site's p-value is
+        # the minimum over its bases, and a minimum that skips an empty base would
+        # hide it.
+        rows_with_empty = df[p_value_cols].isna().any(axis=1)
+        if rows_with_empty.any():
+            site_cols = [c for c in ("contig", "position") if c in df.columns]
+            first_sites = df.loc[rows_with_empty, site_cols].head(20)
+            raise ValueError(
+                f"{filepath}: {int(rows_with_empty.sum())} row(s) have an empty p-value "
+                f"(test_type={test_type}, sub_test={sub_test_name}). A test table must "
+                f"never hold an empty p-value. First rows:\n"
+                f"{first_sites.to_string(index=False)}"
+            )
+
+        # A missing label is as wrong as an unknown word.
+        found_labels = set(df[status_col].astype(object).where(df[status_col].notna()))
+        unknown_labels = found_labels - set(ALLOWED_P_VALUE_STATUSES)
+        if unknown_labels:
+            raise ValueError(
+                f"{filepath}: column '{status_col}' holds {sorted(map(str, unknown_labels))}; "
+                f"allowed are {list(ALLOWED_P_VALUE_STATUSES)}."
+            )
+
         # Work on a copy to avoid modifying the original DataFrame in the loop
         sub_df = df.copy()
+
         # Calculate minimum p-value for this sub-test
         sub_df["min_p_value"] = sub_df[p_value_cols].min(axis=1)
-        # Validate min_p_value; if NAs exist, warn and drop those rows instead of aborting
-        na_rows = sub_df[sub_df["min_p_value"].isna()]
-        if not na_rows.empty:
-            logger.warning(
-                f"Dropping {len(na_rows)} row(s) with NA min_p_value in file {filepath} (test_type={test_type}, sub_test={sub_test_name}). "
-                f"Showing offending rows:\n{na_rows}"
-            )
-            sub_df = sub_df.dropna(subset=["min_p_value"])
-            if sub_df.empty:
-                logger.warning(
-                    f"All rows dropped due to NA min_p_value for file {filepath} (test_type={test_type}, sub_test={sub_test_name}). Skipping this sub-test."
-                )
-                continue
+        # Where this sub-test's p-value came from (ok / flat / zero_spread).
+        sub_df["p_value_status"] = df[status_col]
         # Set test_type and group_analyzed based on test_type and sub_test_name
         new_test_type = f"{test_type}_{sub_test_name}"  # Default
         if test_type in ["lmm", "lmm_across_time"]:
@@ -274,14 +331,12 @@ def process_results_file(
             "group_analyzed",
             "min_p_value",
             "source_file",
+            # Kept last so every existing column keeps its place.
+            "p_value_status",
         ]
         # Store results (only columns that exist) for this sub-test
         available_cols = [col for col in output_cols if col in sub_df.columns]
         all_subtest_dfs.append(sub_df[available_cols])
-
-    if not all_subtest_dfs:
-        logger.warning(f"No sites found in {filepath} for test '{test_type}'.")
-        return {}
 
     # Create a filename-friendly key that groups results by test type and timepoint
     combined_key = f"{test_type}_{timepoint_label}"
@@ -451,6 +506,12 @@ def main():
         final_df["q_value"] = final_df.groupby(grouping_cols)["min_p_value"].transform(
             lambda x: multipletests(x, method="fdr_bh", alpha=args.p_value_threshold)[1]
         )
+
+        # q_value was just appended at the end; move the label behind it so
+        # p_value_status is the last column of every written summary table.
+        final_df = final_df[
+            [c for c in final_df.columns if c != "p_value_status"] + ["p_value_status"]
+        ]
 
         # Create output filename using the combined key
         # Include the group-pair label so each file is self-describing once moved

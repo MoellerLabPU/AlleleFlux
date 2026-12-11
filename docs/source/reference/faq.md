@@ -110,6 +110,8 @@ analysis:
   use_cmh: true
 ```
 
+Switch `use_lmm` off when each replicate belongs to one group only: see [When the mixed model can be used](../examples/use_cases.md#when-the-mixed-model-can-be-used).
+
 Genes significant across multiple tests are the most robust candidates for selection.
 
 :::{seealso}
@@ -626,15 +628,26 @@ alleleflux run --config config.yml -- \
 
 ### Common Warnings
 
-#### "NaN p-values" in statistical test output
+#### A test step stops with "tested site(s) have a p-value that is empty"
 
-**Cause:** Insufficient data at some genomic positions to compute a valid test statistic. This is normal and expected for sparse metagenomic data.
+**Cause:** A site was tested, a test returned no p-value for it, and the data do not explain why. The test tables never hold an empty p-value: a site is either not tested (too few replicates; it is left out of the table) or it has a p-value.
 
-**When to worry:**
-- If a **small fraction** of positions have NaN p-values, this is typical -- sparse coverage or zero-variance positions
-- If **most** positions have NaN p-values, check that samples have adequate coverage and that QC is not too aggressive
+When a test returns nothing, two cases are filled in by rule and labelled in the table's `status_*` columns:
 
-**Action:** NaN p-values are automatically excluded from score calculations. No intervention is needed unless the proportion is unexpectedly high.
+| The data show | p-value | Label |
+|---|---|---|
+| nothing changed at all | 1 | `flat` |
+| no spread inside the groups, and the groups differ | 0 | `zero_spread` |
+
+Anything else stops the step once every site of the genome has been tried. Nothing is written, and the error lists the sites (the first 20) with the reason.
+
+**Action:** Look up the listed sites in the input table of that step. Known causes:
+
+- a missing value in the input table;
+- a single replicate: one value has no spread to judge. A pipeline run refuses `min_sample_num` below 2 when it starts, so this can only happen when a test command is run by hand with `--min_sample_num 1`;
+- for the CMH test, a site whose bases form two sets that never occur together in one replicate (for example A with T in some replicates, G with C in the others).
+
+See [Where each p-value came from](outputs.md#where-each-p-value-came-from-the-status-columns) for the label columns.
 
 #### "0 eligible MAGs" for a test type
 

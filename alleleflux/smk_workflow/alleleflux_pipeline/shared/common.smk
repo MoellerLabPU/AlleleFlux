@@ -1013,6 +1013,47 @@ def pairwise_ani_settings(config, data_type):
     }
 
 
+def check_min_sample_num(config):
+    """Refuse, while the Snakefile is still being read, a minimum of fewer than
+    two samples.  Returns the checked number.
+
+    ``quality_control.min_sample_num`` is the smallest number of samples (per
+    group, or of pairs) a site needs to be tested.  Every per-site test judges a
+    difference against the spread of the samples, and ONE sample has no spread.
+    With a minimum of 1 a test step would work through every site and then stop,
+    listing each site that had a single sample ("a p-value that is empty and that
+    the data do not explain").  This guard says the same thing before any job is
+    submitted.
+
+    Raises ``ValueError`` (naming the setting and showing what was written) when
+    the value is not a whole number, or is below 2.  A yes/no value is refused
+    too, although Python counts ``True`` as 1: here it is a typing mistake.
+
+    Example
+    -------
+    ``{"quality_control": {"min_sample_num": 4}}``  -> 4
+    ``{"quality_control": {"min_sample_num": 1}}``  -> ValueError ("at least 2")
+    ``{"quality_control": {"min_sample_num": "4"}}`` -> ValueError ("whole number")
+    """
+    value = config["quality_control"]["min_sample_num"]
+    # bool is a kind of int in Python, so it is excluded by name.
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "quality_control.min_sample_num must be a whole number of at least 2, "
+            f"got {value!r}."
+        )
+    if value < 2:
+        raise ValueError(
+            f"quality_control.min_sample_num must be at least 2, got {value!r}. "
+            "A statistical test needs two or more samples to judge a difference: "
+            "one sample has no spread."
+        )
+    return value
+
+
+# Checked once, here, so a run with an unusable minimum stops before any job.
+check_min_sample_num(config)
+
 # The global data_type used across all Snakemake files, taken from the config
 # only after the guard above has refused every setting that cannot work with it.
 DATA_TYPE = check_data_type_features(config)

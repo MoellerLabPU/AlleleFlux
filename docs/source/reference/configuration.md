@@ -76,7 +76,7 @@ Core analysis settings.
 |-----------|---------|-------------|
 | `data_type` | `longitudinal` | Type of analysis: `single` (one timepoint) or `longitudinal` (multiple timepoints). Checked while the Snakefile is read: every `timepoints_combinations` entry must be spelled `timepoint: "name"` for `single` and `earlier:` + `later:` for `longitudinal` (see below), and on `single` data an explicit `use_dnds`, `use_regional_contrast`, `use_baseline_presence`, `use_strain_turnover` or `use_gene_de_novo: true` stops the run before any job starts (these compare a sample with an earlier one, which single data does not have). Leaving those keys out is fine: absent means off for single data. |
 | `allele_analysis_only` | `false` | If true, only run allele frequency analysis without statistical tests. |
-| `use_lmm` | `true` | Enable Linear Mixed Models (LMM) for repeated measures/longitudinal data. Best for accounting for subject-level variation. |
+| `use_lmm` | `true` | Enable Linear Mixed Models (LMM). Only for designs where each replicate appears in both groups; when each replicate belongs to one group only its p-values are arbitrary, also in a longitudinal run where every replicate is sampled at both timepoints, see [When the mixed model can be used](../examples/use_cases.md#when-the-mixed-model-can-be-used). |
 | `use_significance_tests` | `true` | Enable two-sample (t-test, Mann-Whitney) and single-sample statistical tests. Best for simple comparisons. |
 | `use_cmh` | `true` | Enable Cochran-Mantel-Haenszel tests for stratified categorical analysis. Best for detecting consistent directional changes. |
 | `use_dnds` | `true` | Enable dN/dS (Nei-Gojobori) evolutionary-rate analysis. **Longitudinal data only.** Set to `false` to skip the dN/dS step entirely (its parameters live under the top-level [`dnds`](#dnds) section). |
@@ -156,7 +156,7 @@ Parameters for filtering samples and positions.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `min_sample_num` | `4` | Minimum number of samples per group required for statistical tests. MAGs with fewer valid samples are marked as ineligible. |
+| `min_sample_num` | `4` | Minimum number of samples per group required for statistical tests. MAGs with fewer valid samples are marked as ineligible. Must be a whole number of 2 or more: one sample has no spread to judge a difference against, so the run stops at the start on a smaller value. |
 | `breadth_threshold` | `0.1` | Minimum breadth of coverage (fraction of genome with ≥1x coverage). Range: 0.0-1.0. |
 | `coverage_threshold` | `1.0` | Minimum `average_coverage_including_zeros` (summed depth / genome size, uncovered positions as zero) required. Samples below this are excluded. The covered-sites `average_coverage` is not a QC criterion. |
 | `disable_zero_diff_filtering` | `false` | If true, keep positions where allele frequencies do not change. By default, constant positions are filtered out. |

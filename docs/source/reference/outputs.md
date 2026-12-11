@@ -191,6 +191,32 @@ Score (%) = (Significant Sites / Total Sites) × 100
 
 For **CMH tests**, the score uses **differential significance** between timepoints (see CMH section below).
 
+### Where each p-value came from: the status columns
+
+Every per-site test table has one label column per test, named `status_` plus the test's name:
+
+| Table | Label columns |
+|---|---|
+| Two-sample paired | `status_tTest`, `status_Wilcoxon`; longitudinal data also `status_tTest_abs`, `status_Wilcoxon_abs` |
+| Two-sample unpaired | `status_tTest`, `status_MannWhitney`; longitudinal data also `status_tTest_abs`, `status_MannWhitney_abs` |
+| Single-sample | `status_tTest_{group}`, `status_Wilcoxon_{group}` |
+| LMM | `status_LMM`; longitudinal data also `status_LMM_abs` |
+| CMH | `status_CMH` |
+
+A test always runs, and the p-value it returns is always kept. A p-value is written by rule only when the test returns nothing, and only when the data explain why:
+
+| Label | Meaning | p-value |
+|---|---|---|
+| `ok` | the test's own p-value | as returned |
+| `flat` | the test returned nothing because nothing changed at all | 1 |
+| `zero_spread` | the test returned nothing; there is no spread inside the groups and the groups differ | 0 |
+
+A site has up to four bases and one label per test: `zero_spread` if any base has it, `flat` only if every base is flat, `ok` otherwise. This is the label of the base that supplies the site's smallest p-value. The `notes` column names each base and test whose p-value was written by rule. The CMH test has no rule-filled value, so `status_CMH` is always `ok`.
+
+**No table holds an empty p-value.** A site that was not tested (too few replicates) is left out of the table. If a tested site comes back without a p-value and neither rule applies, the step stops once every site of the genome has been tried, writes nothing, and lists those sites (see "A test step stops" under [Common Warnings](faq.md#common-warnings) in the FAQ).
+
+The summary table (`p_value_summary/`) copies the label of each row's test into its last column, `p_value_status`. The summary step stops on a test table that has an empty p-value, lacks a label column or holds any other label.
+
 ### Two-Sample Tests
 
 **Paths:**
@@ -233,6 +259,16 @@ Cochran-Mantel-Haenszel test stratified by replicate/timepoint.
 | Stratum columns | Allele counts per stratum (replicate or timepoint) |
 
 **Which replicates count at a site.** A replicate is a pair at a site only when **both** groups have a row for it at that site (for the across-time test: both timepoints). "A row" means a sample of that replicate has the position in its allele-frequency data, that is, it has reads there. A replicate with reads in one group and no row in the other is not a pair. The site is tested only when at least `min_sample_num` pairs remain. Example with replicates 1 to 4 and `min_sample_num` 4: replicate 4 has reads in the treatment group and no row in the control group, so the site has 3 pairs and is not tested. See [Statistical Tests Reference](statistical_tests.md).
+
+**Which bases count at a site.** The test compares the two groups inside each replicate, so a base enters the test only when at least one replicate has reads of that base and of another base (the reads of both groups added up). A base seen only in replicates that show nothing else carries no comparison and is left out; a replicate left with one read or none of the remaining bases is dropped, and the site is tested only when at least two bases and `min_sample_num` replicates remain. Example (reads of both groups added up):
+
+| Replicate | A | T | G |
+|---|---|---|---|
+| 1 | 18 | 0 | 4 |
+| 2 | 0 | 4 | 0 |
+| 3 | 43 | 0 | 8 |
+
+A and G occur together in replicates 1 and 3, so both count. T is seen only in replicate 2, which shows nothing else, so T is left out and replicate 2 is dropped: the test runs on A and G in replicates 1 and 3 (when `min_sample_num` is 2 or less).
 
 **CMH Score Calculation (Differential Significance):**
 

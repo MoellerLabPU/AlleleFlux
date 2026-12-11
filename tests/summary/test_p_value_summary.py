@@ -82,6 +82,9 @@ class TestProcessResultsFile(unittest.TestCase):
                 "gene_id": ["gene1", "gene1", "gene2"],
                 "p_value_test1": [0.01, 0.05, 0.001],
                 "p_value_test2": [0.02, 0.08, 0.003],
+                # One label column per sub-test, as every test step now writes.
+                "status_test1": ["ok", "ok", "ok"],
+                "status_test2": ["ok", "ok", "ok"],
                 "other_column": ["A", "B", "C"],
             }
         )
@@ -148,6 +151,7 @@ class TestProcessResultsFile(unittest.TestCase):
                 "gene_id": ["g1", "g1", "g2"],
                 "time": ["t0", "t1", "t2"],
                 "p_value_testA": [0.05, 0.01, 0.2],
+                "status_testA": ["ok", "ok", "ok"],
             }
         )
         test_file = self.temp_path / "MAG002_cmh_results.tsv.gz"
@@ -163,30 +167,116 @@ class TestProcessResultsFile(unittest.TestCase):
         # we check that the set of values equals the expected set.
         self.assertSetEqual(set(df["group_analyzed"].unique()), {"t0", "t1", "t2"})
 
-    def test_process_results_file_min_p_value_na_dropped(self):
-        """Rows with NA min_p_value should be dropped with a warning, not raise."""
+    def test_empty_p_value_raises_and_names_the_sites(self):
+        """An empty p-value never passes silently: the step stops and lists the sites."""
         df_with_na = pd.DataFrame(
             {
-                "mag_id": ["MAG003", "MAG003"],
-                "contig": ["c1", "c1"],
-                "position": [1, 2],
-                "gene_id": ["g1", "g2"],
-                # One valid row, one row of all NAs for p-value cols -> NA min_p_value
-                "p_value_testA": [0.05, None],
-                "p_value_testB": [0.10, None],
+                "mag_id": ["MAG003", "MAG003", "MAG003"],
+                "contig": ["c1", "c1", "c9"],
+                "position": [1, 2, 77],
+                "gene_id": ["g1", "g2", "g3"],
+                # Row 2: both bases empty.  Row 3: one base empty (still refused).
+                "A_p_value_LMM": [0.05, None, 0.2],
+                "T_p_value_LMM": [0.10, None, None],
+                "status_LMM": ["ok", "ok", "ok"],
             }
         )
-        test_file = self.temp_path / "MAG003_lmm_results.tsv.gz"
+        test_file = self.temp_path / "MAG003_lmm.tsv.gz"
         df_with_na.to_csv(test_file, sep="\t", compression="gzip", index=False)
-        result = process_results_file(test_file, "lmm", "pre_post")
-        key = "lmm_pre_post"
-        self.assertIn(key, result)
-        df = result[key]
-        # Only one non-NA row should remain
-        self.assertEqual(
-            len(df), 2
-        )  # two sub-tests (testA,testB) each from same surviving original row
-        self.assertTrue(df["min_p_value"].notna().all())
+        with self.assertRaises(ValueError) as cm:
+            process_results_file(test_file, "lmm", "pre_post")
+        message = str(cm.exception)
+        self.assertIn("MAG003_lmm.tsv.gz", message)
+        self.assertIn("LMM", message)
+        self.assertIn("2 row", message)  # how many rows
+        self.assertIn("c9", message)  # which sites
+        self.assertIn("77", message)
+
+    def test_missing_status_column_raises(self):
+        """A table written before the label columns existed is refused by name."""
+        df = self.test_data.drop(columns=["status_test2"])
+        test_file = self.temp_path / "MAG001_lmm_results.tsv.gz"
+        df.to_csv(test_file, sep="\t", compression="gzip", index=False)
+        with self.assertRaises(ValueError) as cm:
+            process_results_file(test_file, "lmm", "pre_post")
+        self.assertIn("status_test2", str(cm.exception))
+        self.assertIn("MAG001_lmm_results.tsv.gz", str(cm.exception))
+
+    def test_unknown_status_word_raises(self):
+        """Only ok / flat / zero_spread may reach the summary."""
+        df = self.test_data.copy()
+        df["status_test1"] = ["ok", "failed", "ok"]
+        test_file = self.temp_path / "MAG001_lmm_results.tsv.gz"
+        df.to_csv(test_file, sep="\t", compression="gzip", index=False)
+        with self.assertRaises(ValueError) as cm:
+            process_results_file(test_file, "lmm", "pre_post")
+        self.assertIn("failed", str(cm.exception))
+        self.assertIn("status_test1", str(cm.exception))
+
+    def test_unexplained_marker_is_refused_too(self):
+        """The in-memory marker of the test steps must never be read from a table."""
+        df = self.test_data.copy()
+        df["status_test1"] = ["ok", "unexplained", "ok"]
+        test_file = self.temp_path / "MAG001_lmm_results.tsv.gz"
+        df.to_csv(test_file, sep="\t", compression="gzip", index=False)
+        with self.assertRaises(ValueError):
+            process_results_file(test_file, "lmm", "pre_post")
+
+    def test_status_column_is_copied_per_sub_test(self):
+        """Each sub-test's rows carry that sub-test's label as p_value_status."""
+        df = pd.DataFrame(
+            {
+                "contig": ["c1", "c1", "c2"],
+                "position": [10, 20, 30],
+                "gene_id": ["g1", "g1", "g2"],
+                "A_p_value_tTest": [0.04, 1.0, 0.0],
+                "T_p_value_tTest": [0.30, 1.0, 0.5],
+                "A_p_value_Wilcoxon": [0.06, 1.0, 0.02],
+                "T_p_value_Wilcoxon": [0.40, 1.0, 0.6],
+                "status_tTest": ["ok", "flat", "zero_spread"],
+                "status_Wilcoxon": ["ok", "flat", "ok"],
+            }
+        )
+        test_file = self.temp_path / "MAG7_two_sample_paired.tsv.gz"
+        df.to_csv(test_file, sep="\t", compression="gzip", index=False)
+        out = process_results_file(test_file, "two_sample_paired", "pre_post")[
+            "two_sample_paired_pre_post"
+        ]
+        ttest = out[out["test_type"] == "two_sample_paired_tTest"].sort_values(
+            "position"
+        )
+        wilcoxon = out[out["test_type"] == "two_sample_paired_Wilcoxon"].sort_values(
+            "position"
+        )
+        self.assertEqual(list(ttest["p_value_status"]), ["ok", "flat", "zero_spread"])
+        self.assertEqual(list(ttest["min_p_value"]), [0.04, 1.0, 0.0])
+        self.assertEqual(list(wilcoxon["p_value_status"]), ["ok", "flat", "ok"])
+        self.assertEqual(list(wilcoxon["min_p_value"]), [0.06, 1.0, 0.02])
+        # Last column of what this function hands back.
+        self.assertEqual(out.columns[-1], "p_value_status")
+
+    def test_single_sample_statuses_follow_the_group(self):
+        """status_tTest_<group> feeds the rows whose group_analyzed is <group>."""
+        df = pd.DataFrame(
+            {
+                "contig": ["c1", "c1"],
+                "position": [10, 20],
+                "gene_id": ["g1", "g1"],
+                "A_frequency_p_value_tTest_fat": [0.04, 1.0],
+                "A_frequency_p_value_Wilcoxon_fat": [0.05, 1.0],
+                "status_tTest_fat": ["ok", "flat"],
+                "status_Wilcoxon_fat": ["ok", "flat"],
+            }
+        )
+        test_file = self.temp_path / "MAG7_single_sample_fat.tsv.gz"
+        df.to_csv(test_file, sep="\t", compression="gzip", index=False)
+        out = process_results_file(test_file, "single_sample", "pre_post")[
+            "single_sample_pre_post"
+        ]
+        self.assertEqual(set(out["group_analyzed"]), {"fat"})
+        ttest = out[out["test_type"] == "single_sample_tTest"].sort_values("position")
+        self.assertEqual(list(ttest["p_value_status"]), ["ok", "flat"])
+        self.assertEqual(out.columns[-1], "p_value_status")
 
 
 class TestFindTestFiles(unittest.TestCase):
@@ -262,6 +352,7 @@ class TestOutputFilenameIncludesGroups(unittest.TestCase):
                 "position": [100, 200],
                 "gene_id": ["g1", "g1"],
                 "p_value_tTest": [0.01, 0.5],
+                "status_tTest": ["ok", "ok"],
             }
         )
         df.to_csv(
@@ -280,22 +371,100 @@ class TestOutputFilenameIncludesGroups(unittest.TestCase):
 
         argv = [
             "alleleflux-p-value-summary",
-            "--input-dir", str(self.input_dir),
-            "--timepoints", "pre_post",
-            "--groups", "fat_control",
-            "--test-types", "two_sample_unpaired",
-            "--outdir", str(self.outdir),
+            "--input-dir",
+            str(self.input_dir),
+            "--timepoints",
+            "pre_post",
+            "--groups",
+            "fat_control",
+            "--test-types",
+            "two_sample_unpaired",
+            "--outdir",
+            str(self.outdir),
         ]
         with patch("sys.argv", argv):
             pvs.main()
 
-        expected = self.outdir / "p_value_summary_two_sample_unpaired_pre_post-fat_control.tsv"
+        expected = (
+            self.outdir / "p_value_summary_two_sample_unpaired_pre_post-fat_control.tsv"
+        )
         written = list(self.outdir.glob("*.tsv"))
         self.assertEqual(
             [p.name for p in written],
             [expected.name],
             f"Expected {expected.name}, got {[p.name for p in written]}",
         )
+
+
+class TestWrittenSummaryTable(unittest.TestCase):
+    """What main() writes: old columns untouched, p_value_status added LAST."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp_dir.name)
+        self.input_dir = self.root / "significance_tests"
+        comp_dir = self.input_dir / "two_sample_unpaired_pre_post-fat_control"
+        comp_dir.mkdir(parents=True)
+        # Five sites; the smallest of each site's two base p-values is the site's
+        # p-value: 0.001, 0.02, 0.03, 1.0 (flat), 0.0 (zero_spread).
+        self.site_p_values = [0.001, 0.02, 0.03, 1.0, 0.0]
+        df = pd.DataFrame(
+            {
+                "contig": ["c1"] * 5,
+                "position": [100, 200, 300, 400, 500],
+                "gene_id": ["g1"] * 5,
+                "A_frequency_p_value_tTest": [0.001, 0.02, 0.5, 1.0, 0.0],
+                "T_frequency_p_value_tTest": [0.9, 0.6, 0.03, 1.0, 1.0],
+                "status_tTest": ["ok", "ok", "ok", "flat", "zero_spread"],
+            }
+        )
+        df.to_csv(
+            comp_dir / "MAG1_two_sample_unpaired.tsv.gz",
+            sep="\t",
+            compression="gzip",
+            index=False,
+        )
+        self.outdir = self.root / "out"
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def _run_main(self):
+        from alleleflux.scripts.summary import p_value_summary as pvs
+
+        argv = [
+            "alleleflux-p-value-summary",
+            "--input-dir",
+            str(self.input_dir),
+            "--timepoints",
+            "pre_post",
+            "--groups",
+            "fat_control",
+            "--test-types",
+            "two_sample_unpaired",
+            "--outdir",
+            str(self.outdir),
+        ]
+        with patch("sys.argv", argv):
+            pvs.main()
+        (written,) = self.outdir.glob("*.tsv")
+        return pd.read_csv(written, sep="\t").sort_values("position")
+
+    def test_status_column_is_copied_and_written_last(self):
+        out = self._run_main()
+        self.assertEqual(out.columns[-1], "p_value_status")
+        self.assertEqual(out.columns[-2], "q_value")
+        self.assertEqual(
+            list(out["p_value_status"]), ["ok", "ok", "ok", "flat", "zero_spread"]
+        )
+        self.assertEqual(list(out["min_p_value"]), self.site_p_values)
+
+    def test_bh_values_unchanged_by_the_new_column(self):
+        """q-values are Benjamini-Hochberg over the same p-values as before."""
+        out = self._run_main()
+        expected_q = multipletests(self.site_p_values, method="fdr_bh", alpha=0.05)[1]
+        for got, expected in zip(out["q_value"], expected_q):
+            self.assertAlmostEqual(got, expected, places=12)
 
 
 class TestFdrCorrection(unittest.TestCase):

@@ -125,7 +125,7 @@ log_level: "INFO"                 # DEBUG, INFO, WARNING, ERROR
 analysis:
   data_type: "longitudinal"       # "single" or "longitudinal"
   allele_analysis_only: False     # Skip scoring/outlier detection
-  use_lmm: True                   # Linear Mixed Models
+  use_lmm: True                   # Linear mixed models: only when each replicate appears in both groups
   use_significance_tests: True    # Two-sample and single-sample tests
   use_cmh: True                   # CMH test
 
@@ -183,7 +183,7 @@ resources:
 | | `mag_mapping_path` | MAG-to-contig mapping TSV |
 | **analysis** | `data_type` | `"longitudinal"` (multiple timepoints) or `"single"` |
 | | `allele_analysis_only` | Skip significance tests, scoring, and outlier detection if `True` |
-| | `use_lmm` | Enable Linear Mixed Models |
+| | `use_lmm` | Enable Linear Mixed Models (only when each replicate appears in both groups) |
 | | `use_significance_tests` | Enable two-sample/single-sample tests |
 | | `use_cmh` | Enable Cochran-Mantel-Haenszel tests |
 | | `timepoints_combinations` | Timepoint pairs as `earlier` / `later` (the later one is the focus) |

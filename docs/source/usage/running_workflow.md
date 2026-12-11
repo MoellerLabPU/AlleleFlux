@@ -104,7 +104,7 @@ Enable or disable tests in your config:
 ```yaml
 analysis:
   use_significance_tests: true  # Two-sample and single-sample tests
-  use_lmm: true                 # Linear Mixed Models
+  use_lmm: true                 # Linear mixed models: only when each replicate appears in both groups
   use_cmh: true                 # Cochran-Mantel-Haenszel tests
 ```
 
@@ -120,7 +120,7 @@ run_name: "my_analysis"
 analysis:
   data_type: "longitudinal"
   use_significance_tests: true
-  use_lmm: true
+  use_lmm: true                 # Linear mixed models: only when each replicate appears in both groups
   use_cmh: true
   timepoints_combinations:
     - earlier: pre

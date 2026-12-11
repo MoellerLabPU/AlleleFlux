@@ -104,6 +104,7 @@ Where:
 
 - Longitudinal data with **repeated measurements** from the same individuals
 - Want to account for **subject-level random effects**
+- **Only** when each replicate appears in both groups; see [When the mixed model can be used](../examples/use_cases.md#when-the-mixed-model-can-be-used)
 - Complex experimental designs with multiple timepoints
 
 **What it does:**
@@ -356,6 +357,8 @@ analysis:
   use_lmm: true
   use_cmh: true
 ```
+
+Switch `use_lmm` off when each replicate belongs to one group only: see [When the mixed model can be used](../examples/use_cases.md#when-the-mixed-model-can-be-used).
 
 ### Between-group comparison only
 

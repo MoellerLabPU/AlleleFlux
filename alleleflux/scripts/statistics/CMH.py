@@ -21,7 +21,7 @@ import argparse
 import logging
 import os
 from functools import partial
-from multiprocessing import Pool, cpu_count
+from multiprocessing import cpu_count
 from typing import List, Optional, Tuple
 
 import numpy as np
@@ -35,11 +35,15 @@ from tqdm import tqdm
 
 from alleleflux.scripts.utilities.logging_config import setup_logging
 from alleleflux.scripts.utilities.utilities import (
+    STATUS_OK,
+    STATUS_UNEXPLAINED,
+    stop_on_unexplained,
     input_has_column,
     load_allele_freq_inputs,
     load_and_filter_data,
     relabel_groups_from_metadata,
 )
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 NUCLEOTIDES: List[str] = ["A", "T", "G", "C"]
 
@@ -70,9 +74,23 @@ def process_group(
 
     Returns:
         dict or None:
-            - A dictionary with test results and metadata if the group passes filtering and the CMH test runs successfully.
-            - Returns None if there is insufficient data for the test.
-            - If an error occurs during the CMH test, returns a dictionary with NaN p-value and error notes.
+            - None if the site is not tested (too few replicates in both groups,
+              or fewer than two informative bases; see ``prepare_cmh_input``).
+            - Otherwise a dictionary with the site's identifiers, ``num_pairs``,
+              ``p_value_CMH``, ``status_CMH`` and ``notes``:
+
+              ==============================  ===========  ===============  ==========================
+              What R did                      p_value_CMH  status_CMH       notes
+              ==============================  ===========  ===============  ==========================
+              returned a number               that number  ``ok``           (empty)
+              raised an error                 NaN          ``unexplained``  ``RRuntimeError: <message>``
+              returned NaN                    NaN          ``unexplained``  ``R returned no p-value``
+              ==============================  ===========  ===============  ==========================
+
+              ``unexplained`` is an in-memory marker only: ``main`` hands every
+              result to ``combine_results_or_stop``, which stops the step when
+              any site carries it, so a written table holds ``ok`` rows only.  CMH has no rule-filled
+              p-value: a site with no comparison in it is not tested at all.
     """
     name, df_group = args  # Unpack the args tuple
     contig, gene_id, position = name  # Extract identifiers
@@ -92,7 +110,8 @@ def process_group(
         logger.error(
             f"Error running CMH test for {contig}:{position} in MAG {mag_id}: {e}"
         )
-        # Return NaN p-value with error note
+        # R refused the table.  Keep the row (with R's message) so the step can
+        # list every such site and stop once all sites are done.
         result = {
             "mag_id": mag_id,
             "contig": contig,
@@ -100,20 +119,25 @@ def process_group(
             "position": position,
             "num_pairs": len(pivoted_filtered),
             "p_value_CMH": np.nan,
+            "status_CMH": STATUS_UNEXPLAINED,
             "notes": f"RRuntimeError: {str(e).rstrip('\n')}",
         }
         if timepoint is not None:
             result["time"] = timepoint
         return result
 
+    # R can also answer NaN without raising (0/0 in the two-base formula).  That
+    # is an empty p-value too: same marker, the step stops.
+    r_answered = not pd.isna(cmh_result)
     result = {
         "mag_id": mag_id,
         "contig": contig,
         "gene_id": gene_id,
         "position": position,
         "num_pairs": len(pivoted_filtered),
-        "p_value_CMH": cmh_result,
-        "notes": "",
+        "p_value_CMH": cmh_result if r_answered else np.nan,
+        "status_CMH": STATUS_OK if r_answered else STATUS_UNEXPLAINED,
+        "notes": "" if r_answered else "R returned no p-value",
     }
     if timepoint is not None:
         result["time"] = timepoint
@@ -124,26 +148,66 @@ def get_informative_strata(
     pivoted_df: pd.DataFrame, group_1_name: str, group_2_name: str
 ) -> List[str]:
     """
-    Identifies nucleotide bases that are informative (i.e., present in at least one of two groups) within a pivoted DataFrame.
+    List the bases that carry a comparison for the CMH test at one site.
+
+    CMH compares the two groups INSIDE each replicate (the replicate is the
+    stratum).  A base is informative only if at least one replicate has reads of
+    that base AND reads of at least one other base, counting both groups'
+    reads: only then can the groups differ in their mix of bases within a
+    replicate.
+
+    A base that never shares a replicate with another base (a "lonely" base)
+    carries no comparison.  Handing it to R makes ``mantelhaen.test`` fail: with
+    three or more bases the base's row and column of the variance matrix are all
+    zero (``qr.solve``: singular matrix), with two bases the statistic is 0/0
+    (NaN).  So a site R answers today has no lonely base, and leaving lonely
+    bases out cannot change a p-value R already gives (pinned by brute force in
+    ``tests/statistics/test_CMH.py``).
 
     Args:
-        pivoted_df (pd.DataFrame): A DataFrame where columns are named as '{group}_{base}' for each group and nucleotide base.
-        group_1_name (str): The name of the first group.
-        group_2_name (str): The name of the second group.
+        pivoted_df: one row per replicate; read-count columns named
+            ``{group}_{base}`` for both groups.
+        group_1_name: name of the first group.
+        group_2_name: name of the second group.
 
     Returns:
-        List[str]: A list of nucleotide bases that are present (sum > 0) in at least one of the two groups.
+        The informative bases, in the order of ``NUCLEOTIDES``.  Sharing is
+        mutual (if A meets G in a replicate, G meets A there), so the list has
+        either no base or at least two.
+
+    Example (reads summed over both groups, per replicate):
+
+        =========  ===  ===  ===  ===
+        replicate    A    T    G    C
+        =========  ===  ===  ===  ===
+        1           18    0    4    0
+        2            0    4    0    0
+        3           43    0    8    0
+        =========  ===  ===  ===  ===
+
+        A and G share replicates 1 and 3 -> informative.  T is seen only in
+        replicate 2, which shows nothing else -> not informative.  C has no
+        reads.  Result: ``["A", "G"]``.  Replicate 2 then holds no reads of A or
+        G and is removed by the caller's "more than one read" filter.
     """
-    informative: List[str] = []
+    # Reads of each base per replicate, both groups together.  Bases whose two
+    # group columns are not both present are left out, as before.
+    per_replicate = {}
     for base in NUCLEOTIDES:
-        # Build column names for each group
         col1 = f"{group_1_name}_{base}"
         col2 = f"{group_2_name}_{base}"
-        # Only keep bases present in both groups
         if col1 in pivoted_df.columns and col2 in pivoted_df.columns:
-            if pivoted_df[col1].sum() > 0 or pivoted_df[col2].sum() > 0:
-                informative.append(base)
-    return informative
+            per_replicate[base] = (pivoted_df[col1] + pivoted_df[col2]).to_numpy()
+    if not per_replicate:
+        return []
+
+    # present[i, j] is True when replicate i has at least one read of base j.
+    present = np.column_stack([reads > 0 for reads in per_replicate.values()])
+    # A replicate holds a comparison when it shows two or more bases.
+    shows_two_or_more = present.sum(axis=1) >= 2
+    # A base is informative when it is seen in at least one such replicate.
+    informative_mask = present[shows_two_or_more].any(axis=0)
+    return [base for base, keep in zip(per_replicate, informative_mask) if keep]
 
 
 def prepare_cmh_input(
@@ -162,7 +226,9 @@ def prepare_cmh_input(
     - Aggregates nucleotide counts by contig, position, group, and replicate.
     - Identifies replicates shared between both groups and filters out those not present in both.
     - Pivots the data so that each row corresponds to a replicate, and columns represent nucleotide counts per group.
-    - Identifies informative nucleotide bases (those with nonzero counts in at least one group).
+    - Identifies informative nucleotide bases: those that share at least one replicate with
+      another base (see ``get_informative_strata``); a base seen only in replicates that
+      show nothing else is left out.
     - Filters out replicates with total nucleotide count less than or equal to 1.
     - Ensures that the number of replicates meets the minimum sample requirement.
 
@@ -255,9 +321,11 @@ def prepare_cmh_input(
     pivoted.columns = [f"{group}_{nt}" for nt, group in pivoted.columns]
     pivoted = pivoted.reset_index()
 
-    # Keeps the base if at least one of the groups have a nonzero sum.
+    # Keep a base only if some replicate has reads of it AND of another base.
     informative_bases = get_informative_strata(pivoted, group_1_name, group_2_name)
-    # P-value is NaN when only 2 bases are present and one of them is 0
+
+    # No replicate shows two bases: there is no comparison at this site, so it is
+    # not tested.  (Handed to R, such a table gives NaN or a singular-matrix error.)
     if len(informative_bases) < 2:
         return None  # Need at least two informative bases for CMH
 
@@ -277,6 +345,8 @@ def prepare_cmh_input(
 
     # Filter out replicates with total <= 1, else we get the error:
     # sample size in each stratum must be > 1
+    # The total counts informative bases only, so a replicate that showed just a
+    # left-out (lonely) base has total 0 here and is removed with the rest.
     pivoted_filtered = (
         pivoted_subset[pivoted_subset["total"] > 1].copy().drop(columns=["total"])
     )
@@ -348,7 +418,12 @@ def run_cmh_tests(
         timepoint: Timepoint identifier for longitudinal data
 
     Returns:
-        Optional[pd.DataFrame]: DataFrame with results if successful, None otherwise
+        Optional[pd.DataFrame]: one row per tested site, None when no site was
+        tested.  A site R refused, or answered NaN for, is IN the table with
+        ``status_CMH`` = ``unexplained`` and an empty p-value.  This function
+        does not stop on such a site: for longitudinal data it runs once per
+        timepoint, and the stop has to come after every timepoint is done, so the
+        caller passes all tables to ``combine_results_or_stop``.
     """
     groups = df["group"].unique()
     if len(groups) != 2:
@@ -362,7 +437,9 @@ def run_cmh_tests(
     logger.info(
         f"Analyzing {count:,} positions for CMH tests between {group_1} and {group_2}{f' (timepoint: {timepoint})' if timepoint else ''} using {cpus} cores"
     )
-    with Pool(processes=cpus) as pool:
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(processes=cpus) as pool:
         worker = partial(
             process_group,
             min_sample_num=min_sample_num,
@@ -386,8 +463,9 @@ def run_cmh_tests(
         )
         return None
 
-    df_out = pd.DataFrame(results)
-    return df_out
+    # Unanswered sites stay in the table (marked "unexplained"); the caller
+    # stops the step once every timepoint is done (combine_results_or_stop).
+    return pd.DataFrame(results)
 
 
 def run_cmh_tests_across_time(
@@ -408,7 +486,10 @@ def run_cmh_tests_across_time(
         group_to_analyze: The group name to analyze across timepoints
 
     Returns:
-        Optional[pd.DataFrame]: DataFrame with results if successful, None otherwise
+        Optional[pd.DataFrame]: one row per tested site (with the column
+        ``analyzed_group``), None when no site was tested.  A site R refused, or
+        answered NaN for, is IN the table with ``status_CMH`` = ``unexplained``;
+        the caller stops the step through ``combine_results_or_stop``.
     """
     # Filter data for the specified group only
     group_df = df[df["group"] == group_to_analyze].copy()
@@ -432,7 +513,9 @@ def run_cmh_tests_across_time(
         f"Analyzing {count:,} positions for CMH tests for group '{group_to_analyze}' across timepoints {timepoints[0]} and {timepoints[1]} using {cpus} cores"
     )
 
-    with Pool(processes=cpus) as pool:
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(processes=cpus) as pool:
         worker = partial(
             process_group,
             min_sample_num=min_sample_num,
@@ -457,12 +540,47 @@ def run_cmh_tests_across_time(
         )
         return None
 
+    # Unanswered sites stay in the table (marked "unexplained"); the caller
+    # stops the step through combine_results_or_stop.
     df_out = pd.DataFrame(results)
-
     # Add a column to indicate which group was analyzed across time
     df_out["analyzed_group"] = group_to_analyze
 
     return df_out
+
+
+def combine_results_or_stop(all_results: list) -> pd.DataFrame:
+    """Join the result tables of one genome and stop if any site has no p-value.
+
+    ``main`` collects one table per timepoint (longitudinal data: two tables;
+    single-timepoint and across-time data: one).  The stop is done HERE, once, on
+    all of them together, so the error lists the unanswered sites of every
+    timepoint -- not only those of the timepoint that happened to run first.
+
+    Parameters:
+        all_results: the tables returned by ``run_cmh_tests`` or
+            ``run_cmh_tests_across_time`` (at least one).
+
+    Returns:
+        pd.DataFrame: all rows, in the order given.  Every row has a p-value.
+
+    Raises:
+        UnexplainedEmptyPValueError: if R refused any tested site or answered NaN
+            for it.  The message gives the number of such sites and, for the
+            first 20, contig, gene, position, timepoint and R's message.
+
+    Example (two timepoints):
+        "pre":  position 10 -> p = 0.07 (ok),  position 20 -> R error
+        "post": position 10 -> p = 0.07 (ok),  position 30 -> R error
+        -> raises "CMH: 2 tested site(s) ..." naming (20, pre) and (30, post).
+        With every site answered, the four rows come back as one table.
+    """
+    combined_results = pd.concat(all_results, ignore_index=True)
+    # "time" is listed only where the tables have it (longitudinal data).
+    stop_on_unexplained(
+        combined_results, ["contig", "gene_id", "position", "time"], "CMH"
+    )
+    return combined_results
 
 
 def main() -> None:
@@ -708,8 +826,10 @@ def main() -> None:
 
     # Combine results from all timepoints into a single dataframe
     if all_results:
+        # One table for the genome.  The step stops here, before the output
+        # folder or file is made, if any tested site was left without a p-value.
+        combined_results = combine_results_or_stop(all_results)
         os.makedirs(args.output_dir, exist_ok=True)
-        combined_results = pd.concat(all_results, ignore_index=True)
         if args.data_type == "across_time":
             combined_out_file = os.path.join(
                 args.output_dir, f"{args.mag_id}_cmh_across_time_{args.group}.tsv.gz"

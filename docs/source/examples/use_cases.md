@@ -33,7 +33,7 @@ input:
        later: during  # Focus on during-treatment state
    groups_combinations:
      - [antibiotic, control]
-   use_lmm: true
+   use_lmm: false                   # one measurement per replicate: see "When the mixed model can be used"
    use_significance_tests: true
    use_cmh: true
 
@@ -119,7 +119,7 @@ analysis:
       later: week1  # Focus on initial dietary response
   groups_combinations:
     - [highfat, standard]
-  use_lmm: true
+  use_lmm: false                   # one measurement per replicate: see "When the mixed model can be used"
   use_significance_tests: true
   use_cmh: true
 
@@ -204,7 +204,7 @@ analysis:
       later: week4  # Compare early → mid-stage genotype effects
   groups_combinations:
     - [wildtype, knockout]
-  use_lmm: true                    # Critical: captures mouse-level random effects
+  use_lmm: false                   # one measurement per replicate: see "When the mixed model can be used"
   use_significance_tests: true
   use_cmh: true
 
@@ -245,14 +245,12 @@ timepoints_combinations:
 **Output files to examine**:
 - Phase 1: `week0_week4/step2_output/scores/mag_level_scores.tsv` - Early genotype-dependent selection
 - Phase 2: `week4_week8/step2_output/scores/mag_level_scores.tsv` - Late genotype-dependent selection
-- Phase 1 LMM: `week0_week4/step2_output/statistical_tests/lmm_results.tsv` - Test genotype effect early
-- Phase 2 LMM: `week4_week8/step2_output/statistical_tests/lmm_results.tsv` - Test genotype effect late
 - `step2_output/outliers/outlier_genes.tsv` - Genotype-dependent adaptive genes
 - `step2_output/scores/gene_scores.tsv` - Filtered for surface proteins, secretion systems
 
 **Result interpretation**:
 1. **Genotype-specific MAGs**: MAGs with high scores in KO but low/zero in WT indicate host-genotype-dependent selection
-2. **LMM significance**: p-values < 0.05 in LMM show genotype effect while controlling for individual mouse variation
+2. **Test significance**: p-values < 0.05 in the unpaired two-sample tests show a genotype effect. Each mouse has one genotype, so the mixed model is switched off here; see [When the mixed model can be used](#when-the-mixed-model-can-be-used)
 3. **Gene annotation**: Focus outliers on: outer membrane proteins, secretion systems (T6SS, Sec), immune-related factors
 4. **Convergent evolution**: If multiple MAGs show similar outliers (e.g., same flagellar genes), this suggests host-driven convergence
 5. **Temporal dynamics**: Compare phase 1 (week0→week4) vs. phase 2 (week4→week8) to reveal whether selection is rapid early or gradual throughout
@@ -374,7 +372,7 @@ analysis:
       later: month3_post  # Final steady state
   groups_combinations:
     - [recipient, donor]           # Compare recipient+donor evolution
-  use_lmm: true                    # Critical: each recipient is unique host environment
+  use_lmm: false                   # one measurement per replicate: see "When the mixed model can be used"
   use_significance_tests: true
   use_cmh: true
 
@@ -431,7 +429,6 @@ timepoints_combinations:
 - Early phase: `pre_fmt_day1_post/step2_output/scores/mag_level_scores.tsv` - Colonization shock signature
 - Establishment: `day1_post_week1_post/step2_output/scores/mag_level_scores.tsv` - Early stabilization
 - Late phase: `week1_post_month3_post/step2_output/scores/mag_level_scores.tsv` - Final adaptation
-- All phases: `step2_output/statistical_tests/lmm_results.tsv` - Recipient-level variation
 - All phases: `step2_output/outliers/outlier_genes.tsv` - Recipient-specific adaptations (phase-dependent)
 
 **Result interpretation**:
@@ -477,7 +474,7 @@ analysis:
       later: gen200  # Compare ancestral vs. final evolved state
   groups_combinations:
     - [high_temp, standard]
-  use_lmm: true                    # Captures bioreactor-specific effects
+  use_lmm: false                   # one measurement per replicate: see "When the mixed model can be used"
   use_significance_tests: true
   use_cmh: true
 
@@ -566,13 +563,13 @@ Choosing the right configuration for your study design is critical. This section
 | Test | Enable when | Key output | Notes |
 |------|-------------|-----------|-------|
 | **Unpaired two-sample** (`use_significance_tests: true`) | Any design with 2+ groups | `p_value` per MAG | Always compute; foundational test |
-| **LMM** (`use_lmm: true`) | Unbalanced designs, repeated measures, covariates | `lmm_p_value`, `effect_size` | Use for mouse/host/individual variation; essential for clinical studies |
+| **LMM** (`use_lmm: true`) | Each replicate appears in both groups (paired design) | `lmm_p_value`, `effect_size` | Not when each animal or subject belongs to one group only, also in a longitudinal run; see "When the mixed model can be used" |
 | **CMH** (`use_cmh: true`) | High replicates (n≥4), stratified designs | `cmh_p_value`, `stratified_odds_ratio` | Detects consistent allele changes across replicates; excellent for experimental replicates |
 
 **Decision rules**:
-- **Longitudinal + LMM**: Clinical/in vivo studies (e.g., FMT, antibiotic treatment). LMM handles repeated measures per subject
+- **Longitudinal + LMM**: Paired designs, where the same replicate is measured in both groups (e.g., a crossover study, or matched cages). Not when each animal or subject belongs to one group; see [When the mixed model can be used](#when-the-mixed-model-can-be-used)
 - **Longitudinal + CMH**: Experimental designs with multiple independent replicates (e.g., bioreactors, replicate mice)
-- **All three**: High-power designs (n≥10 samples per group, n≥4 temporal points) - maximize signal detection
+- **All three**: Paired designs only (each replicate in both groups) with high power (n≥10 samples per group, n≥4 temporal points) - maximize signal detection
 - **Single + unpaired only**: Low-budget studies, cross-sectional designs
 
 ### Quality Control Thresholds: `breadth_threshold` and `min_sample_num`
@@ -631,6 +628,33 @@ resources:
 alleleflux run --config config.yml --threads 16
 ```
 
+### When the mixed model can be used
+
+The mixed model (`use_lmm`) separates two sources of spread: differences between
+replicates, and leftover noise. It can only do that when each replicate is measured
+more than once in the comparison:
+
+| Design | Rows per replicate | Mixed model |
+|---|---|---|
+| Each replicate appears in both groups (paired design) | 2 | usable |
+| Each replicate belongs to one group only (for example one animal, one diet), also when it is sampled at both timepoints | 1 | **not usable: switch it off** |
+
+With one measurement per replicate nothing in the data says how much of a value is the
+replicate's own effect and how much is noise. The model still returns p-values and still
+reports that it converged, but the numbers are arbitrary: in a simulation with no true
+difference between the groups it called 34 % of sites significant at 0.05 (the unpaired
+t-test: 7 %), and refitting the same site with changes at the twelfth decimal moved its
+p-value more than ten-fold at most sites. Use the unpaired tests
+(`use_significance_tests`) for such designs. Designs where only some replicates are
+shared between the groups have not been evaluated.
+
+One switch turns on both mixed models of a longitudinal run: the comparison between the
+two groups (one row per replicate and group: the replicate's change between the two
+timepoints) and the comparison across the two timepoints inside each group (one row per
+replicate and timepoint). When each replicate belongs to one group only, the second
+would be usable but cannot be switched on alone; switch `use_lmm` off and read the
+change inside a group from the one-group tests (`use_significance_tests`).
+
 ### Matching Config to Study Characteristics
 
 **Large animal study** (e.g., cattle microbiome, n=30 cattle, 3 timepoints):
@@ -638,7 +662,7 @@ alleleflux run --config config.yml --threads 16
 data_type: longitudinal
 breadth_threshold: 0.2
 min_sample_num: 8
-use_lmm: true         # Accounts for individual animal variation
+use_lmm: false        # one measurement per replicate: see "When the mixed model can be used"
 use_cmh: true         # 30 animals = many replicates
 ```
 
@@ -647,9 +671,9 @@ use_cmh: true         # 30 animals = many replicates
 data_type: longitudinal
 breadth_threshold: 0.15
 min_sample_num: 5
-use_lmm: true         # Essential: subject-level random effects
+use_lmm: false        # one measurement per replicate: see "When the mixed model can be used"
 use_significance_tests: true
-use_cmh: false        # Only 20 subjects; LMM better handles imbalance
+use_cmh: false        # Only 20 subjects
 ```
 
 **Bioreactor experiment** (n=4 replicates, 5 timepoints, controlled):
@@ -657,7 +681,7 @@ use_cmh: false        # Only 20 subjects; LMM better handles imbalance
 data_type: longitudinal
 breadth_threshold: 0.2
 min_sample_num: 6     # Exceed replicate count for robustness
-use_lmm: true
+use_lmm: false        # one measurement per replicate: see "When the mixed model can be used"
 use_cmh: true         # 4 replicates perfect for CMH
 ```
 

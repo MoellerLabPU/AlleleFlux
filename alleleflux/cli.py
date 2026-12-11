@@ -912,7 +912,11 @@ def init_config(use_template, output):
         # Quality control parameters
         click.echo("\n⚙️  Quality Control Parameters (press Enter to use defaults):")
         min_sample_num = prompt_integer(
-            "Minimum number of samples required for analysis:", default=4, min_value=1
+            "Minimum number of samples required for analysis (2 or more):",
+            default=4,
+            # One sample has no spread to judge a difference against; the
+            # workflow refuses a smaller number (check_min_sample_num).
+            min_value=2,
         )
         breadth_threshold = prompt_float(
             "Minimum coverage breadth threshold (0-1):",

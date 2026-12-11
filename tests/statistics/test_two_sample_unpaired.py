@@ -98,7 +98,7 @@ class TestRunUnpairedTests(unittest.TestCase):
             data_type="longitudinal",
         )
 
-        name_tuple_result, pvals, n1, n2, notes = result
+        name_tuple_result, pvals, statuses, n1, n2, notes = result
         self.assertEqual(name_tuple_result, ("contig1", "gene1", "100"))
         self.assertEqual(n1, 5)
         self.assertEqual(n2, 5)
@@ -122,7 +122,7 @@ class TestRunUnpairedTests(unittest.TestCase):
             min_sample_num=3,
             data_type="single",
         )
-        _, pvals, n1, n2, _ = result
+        _, pvals, statuses, n1, n2, _ = result
         self.assertEqual(n1, 5)
         self.assertEqual(n2, 5)
         # Absolute value tests should not be present for single data_type
@@ -144,7 +144,7 @@ class TestRunUnpairedTests(unittest.TestCase):
                 "C_frequency_diff_mean": [5, 5, 5, 5, 5, 5, 5, 5],
             }
         )
-        _, pvals, n1, n2, notes = run_unpaired_tests(
+        _, pvals, statuses, n1, n2, notes = run_unpaired_tests(
             args=(self.name_tuple, df),
             group_1_name="group1",
             group_2_name="group2",
@@ -158,7 +158,9 @@ class TestRunUnpairedTests(unittest.TestCase):
             if any(key.startswith(f"{n}_frequency_p_value") for n in NUCLEOTIDES):
                 self.assertEqual(val, 1.0)
 
-        self.assertIn("identical values in both groups", notes)
+        # The t-test returns nothing here (0 / 0), so the rule writes 1 and says so.
+        self.assertIn("nothing changed, p-value set to 1", notes)
+        self.assertEqual(statuses["status_tTest"], "flat")
 
     def test_abs_with_negative_values(self):
         # Same absolute distributions but different signs -> abs tests ~1, raw tests likely significant
@@ -175,7 +177,7 @@ class TestRunUnpairedTests(unittest.TestCase):
                 "C_frequency": [v * 0.1 for v in vals] + ([-v * 0.1 for v in vals]),
             }
         )
-        _, pvals, n1, n2, notes = run_unpaired_tests(
+        _, pvals, statuses, n1, n2, notes = run_unpaired_tests(
             args=(self.name_tuple, df),
             group_1_name="group1",
             group_2_name="group2",
@@ -206,7 +208,7 @@ class TestRunUnpairedTests(unittest.TestCase):
                 "C_frequency": [0.1, 0.2],
             }
         )
-        _, pvals, n1, n2, _ = run_unpaired_tests(
+        _, pvals, statuses, n1, n2, _ = run_unpaired_tests(
             args=(self.name_tuple, df),
             group_1_name="group1",
             group_2_name="group2",
@@ -252,6 +254,12 @@ class TestPerformUnpairedTests(unittest.TestCase):
                     "A_frequency_p_value_tTest_abs": 0.97,
                     "A_frequency_p_value_MannWhitney_abs": 0.99,
                 },
+                {
+                    "status_tTest": "ok",
+                    "status_MannWhitney": "ok",
+                    "status_tTest_abs": "ok",
+                    "status_MannWhitney_abs": "ok",
+                },
                 2,
                 2,
                 "",
@@ -261,7 +269,7 @@ class TestPerformUnpairedTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    @patch("alleleflux.scripts.statistics.two_sample_unpaired.Pool")
+    @patch("alleleflux.scripts.statistics.two_sample_unpaired.WorkerPool")
     def test_perform_unpaired_tests_success(self, mock_pool):
         mock_imap = MagicMock()
         mock_imap.__iter__.return_value = [self.mock_func.return_value]
@@ -330,9 +338,12 @@ class TestMainFunction(unittest.TestCase):
                 "1",
             ],
         ):
-            with patch(
-                "alleleflux.scripts.statistics.two_sample_unpaired.setup_logging"
-            ), patch("pandas.read_csv", return_value=single_group):
+            with (
+                patch(
+                    "alleleflux.scripts.statistics.two_sample_unpaired.setup_logging"
+                ),
+                patch("pandas.read_csv", return_value=single_group),
+            ):
                 with self.assertRaises(ValueError) as cm:
                     main()
                 self.assertIn("Expected exactly 2 groups", str(cm.exception))
@@ -340,3 +351,216 @@ class TestMainFunction(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------
+# The one p-value rule (decided 2026-12-10), pytest style
+# ---------------------------------------------------------------------------
+# Welch's t-test and the Mann-Whitney test always run and their own p-values are
+# kept, also on rounding dust.  A p-value is written by rule only when a test
+# returns nothing, which for Welch's t-test happens only when both groups are
+# constant and equal (0 / 0).
+
+import itertools
+import math
+import warnings
+from collections import namedtuple
+from functools import partial
+
+import pytest
+from scipy import stats
+
+from alleleflux.scripts.statistics import two_sample_unpaired as tsu
+from alleleflux.scripts.utilities.utilities import UnexplainedEmptyPValueError
+
+_BASES = [f"{n}_frequency" for n in NUCLEOTIDES]
+_NAME = ("contig1", "gene1", 100)
+
+
+def _unpaired_site(group1_a, group2_a):
+    """One longitudinal site: base A carries the given values, other bases are flat."""
+    n1, n2 = len(group1_a), len(group2_a)
+    data = {
+        "group": ["group1"] * n1 + ["group2"] * n2,
+        "contig": ["contig1"] * (n1 + n2),
+        "gene_id": ["gene1"] * (n1 + n2),
+        "position": [100] * (n1 + n2),
+    }
+    for base in _BASES:
+        data[f"{base}_diff_mean"] = [0.0] * (n1 + n2)
+    data["A_frequency_diff_mean"] = list(group1_a) + list(group2_a)
+    return pd.DataFrame(data)
+
+
+def _run_unpaired(group1_a, group2_a):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # scipy warns on degenerate data
+        return run_unpaired_tests(
+            args=(_NAME, _unpaired_site(group1_a, group2_a)),
+            group_1_name="group1",
+            group_2_name="group2",
+            min_sample_num=min(len(group1_a), len(group2_a)),
+            data_type="longitudinal",
+        )
+
+
+def test_dust_only_groups_are_tested():
+    # One group at zero, the other at two billionths.  Until 2026-12-10 a pre-test
+    # check called this "identical" and wrote p = 1; now scipy's own answer stands.
+    _, pvals, statuses, _, _, notes = _run_unpaired([0.0] * 4, [2e-9] * 4)
+    assert pvals["A_frequency_p_value_tTest"] == 0.0
+    assert "A_frequency (t-test):" not in notes  # nothing was filled for base A
+    assert statuses["status_tTest"] == "ok"
+
+
+def test_both_groups_constant_and_equal_is_flat():
+    _, pvals, statuses, _, _, notes = _run_unpaired([0.5] * 4, [0.5] * 4)
+    assert pvals["A_frequency_p_value_tTest"] == 1.0
+    assert statuses["status_tTest"] == "flat"
+    assert "p-value set to 1" in notes
+    # Mann-Whitney answers 1 by itself on identical groups: the test's own number.
+    assert pvals["A_frequency_p_value_MannWhitney"] == 1.0
+    assert statuses["status_MannWhitney"] == "ok"
+
+
+def test_unpaired_p_values_equal_scipy_whenever_scipy_answers():
+    # All 256 pairs of length-4 vectors over {0, 1}.
+    checked = 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for g1 in itertools.product((0.0, 1.0), repeat=4):
+            for g2 in itertools.product((0.0, 1.0), repeat=4):
+                own = stats.ttest_ind(
+                    np.array(g1), np.array(g2), equal_var=False
+                ).pvalue
+                _, pvals, statuses, _, _, _ = _run_unpaired(g1, g2)
+                got = pvals["A_frequency_p_value_tTest"]
+                if math.isnan(own):
+                    # scipy has no answer only when both groups are constant and equal
+                    assert len(set(g1)) == 1 and set(g1) == set(g2), (g1, g2)
+                    assert got == 1.0
+                    assert statuses["status_tTest"] == "flat", (g1, g2)
+                else:
+                    assert got == own, (g1, g2)
+                    assert statuses["status_tTest"] == "ok", (g1, g2)
+                    checked += 1
+    assert checked == 256 - 2
+
+
+def test_unpaired_too_few_samples_leaves_the_labels_empty():
+    site = _unpaired_site([0.1, 0.2], [0.3, 0.1])
+    _, pvals, statuses, _, _, _ = run_unpaired_tests(
+        args=(_NAME, site),
+        group_1_name="group1",
+        group_2_name="group2",
+        min_sample_num=4,
+        data_type="longitudinal",
+    )
+    # The label keys are ALWAYS there, so the table's columns never depend on
+    # which site happens to finish first; an untested site leaves them empty.
+    assert statuses == {
+        "status_tTest": None,
+        "status_MannWhitney": None,
+        "status_tTest_abs": None,
+        "status_MannWhitney_abs": None,
+    }
+    assert all(math.isnan(v) for v in pvals.values())
+
+
+def test_perform_unpaired_writes_statuses_and_stops_on_unexplained(
+    tmp_path, monkeypatch
+):
+    grouped = [(_NAME, _unpaired_site([0.1, 0.3, 0.2, 0.5], [0.0, 0.1, 0.4, 0.2]))]
+    func = partial(
+        run_unpaired_tests,
+        group_1_name="group1",
+        group_2_name="group2",
+        min_sample_num=4,
+        data_type="longitudinal",
+    )
+    perform_unpaired_tests(
+        func, grouped, "group1", "group2", 1, 1, str(tmp_path), "MAG_1"
+    )
+    table = pd.read_csv(tmp_path / "MAG_1_two_sample_unpaired.tsv.gz", sep="\t")
+    assert table["status_tTest"].tolist() == ["ok"]
+    assert table["status_MannWhitney_abs"].tolist() == ["ok"]
+    assert not table.filter(like="_p_value_").isna().any().any()
+
+    # A t-test that returns nothing on ordinary data cannot be explained: stop.
+    Empty = namedtuple("Empty", "pvalue statistic")
+    monkeypatch.setattr(
+        tsu.stats, "ttest_ind", lambda *a, **k: Empty(float("nan"), float("nan"))
+    )
+    out2 = tmp_path / "second"
+    out2.mkdir()
+    with pytest.raises(UnexplainedEmptyPValueError):
+        perform_unpaired_tests(
+            func, grouped, "group1", "group2", 1, 1, str(out2), "MAG_1"
+        )
+    assert list(out2.iterdir()) == []  # nothing written
+
+
+# ---------------------------------------------------------------------------
+# Final-review fixes, 2026-12-10
+# ---------------------------------------------------------------------------
+
+
+def _unpaired_func(min_sample_num=4):
+    return partial(
+        run_unpaired_tests,
+        group_1_name="group1",
+        group_2_name="group2",
+        min_sample_num=min_sample_num,
+        data_type="longitudinal",
+    )
+
+
+def test_unpaired_missing_value_in_every_base_stops_the_step(tmp_path):
+    # With a missing value in every base, every test refuses, so the site has NO
+    # p-value at all -- exactly what an untested site looks like.  It WAS tested
+    # (4 samples per group, minimum 4), so it must stop the step, not vanish.
+    site = _unpaired_site([0.1, 0.3, 0.2, 0.5], [0.0, 0.1, 0.4, 0.2])
+    for base in _BASES:
+        site.loc[0, f"{base}_diff_mean"] = float("nan")
+    with pytest.raises(UnexplainedEmptyPValueError, match="1 tested site"):
+        perform_unpaired_tests(
+            _unpaired_func(),
+            [(_NAME, site)],
+            "group1",
+            "group2",
+            1,
+            1,
+            str(tmp_path),
+            "MAG_1",
+        )
+    assert list(tmp_path.iterdir()) == []  # nothing written
+
+
+def test_unpaired_label_columns_keep_their_place_when_the_first_site_is_untested(
+    tmp_path,
+):
+    untested = _unpaired_site([0.1, 0.2], [0.3, 0.1])  # 2 per group, minimum is 4
+    tested = _unpaired_site([0.1, 0.3, 0.2, 0.5], [0.0, 0.1, 0.4, 0.2])
+    grouped = [(("contig1", "gene1", 1), untested), (("contig1", "gene1", 2), tested)]
+    perform_unpaired_tests(
+        _unpaired_func(), grouped, "group1", "group2", 1, 2, str(tmp_path), "MAG_1"
+    )
+    table = pd.read_csv(tmp_path / "MAG_1_two_sample_unpaired.tsv.gz", sep="\t")
+    assert table["position"].tolist() == [2]  # the untested site is left out
+    assert list(table.columns)[-7:] == [
+        "status_tTest",
+        "status_MannWhitney",
+        "status_tTest_abs",
+        "status_MannWhitney_abs",
+        "num_samples_group1",
+        "num_samples_group2",
+        "notes",
+    ]
+
+
+def test_one_sample_per_group_is_never_called_zero_spread():
+    # 0.5 against 0.1, one sample each: Welch's t-test returns no p-value.  One
+    # value has no spread to speak of, so the rule must NOT write p = 0.
+    _, pvals, statuses, _, _, _ = _run_unpaired([0.5], [0.1])
+    assert math.isnan(pvals["A_frequency_p_value_tTest"])
+    assert statuses["status_tTest"] == "unexplained"

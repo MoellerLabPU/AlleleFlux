@@ -42,7 +42,7 @@ analysis:
 
   # Enable/disable specific analysis modules
   # For details on each test and score calculations, see documentation
-  use_lmm: True                   # Linear Mixed Models: Best for repeated measures, accounts for subject-level variation
+  use_lmm: True                   # Linear mixed models: only when each replicate appears in both groups
   use_significance_tests: True    # Two-sample (t-test, Mann-Whitney) and single-sample tests: Simple comparisons
   use_cmh: True                   # Cochran-Mantel-Haenszel: Stratified categorical analysis, detects directional changes
   use_regional_contrast: False    # EXPERIMENTAL (off by default; not used or benchmarked in the AlleleFlux publication).
@@ -237,7 +237,7 @@ permutation:
 # Quality Control Parameters
 # --------------------------
 quality_control:
-  min_sample_num: 4               # Minimum samples required for analysis
+  min_sample_num: 4               # Minimum samples required for analysis; must be 2 or more (the run refuses 1)
   breadth_threshold: 0.1          # Minimum coverage breadth (fraction of genome covered)
   coverage_threshold: 1           # Minimum average coverage depth to pass QC
   disable_zero_diff_filtering: False  # Keep sites with zero difference between groups
