@@ -55,144 +55,178 @@ For each gene:
   dN/dS = pN / pS
 ```
 
+### What Is Compared
+
+dN/dS is worked out **per subject**. For one subject and one genome:
+
+1. Take the genome's significant sites (from one statistical test, see below). Only sites that name exactly one gene are used.
+2. Rebuild each of those genes as it was in the subject's **earlier** sample: at every covered position the majority base of that sample replaces the reference base.
+3. At each significant site, read the majority base of the subject's **later** sample. A codon whose majority base differs between the two samples is a *codon event*.
+4. Classify the events (synonymous / non-synonymous, path-averaged) and divide by the possible sites.
+
+A significant site where the subject's majority base did not change adds nothing. The counts come from the allele-frequency cache (QC-passing samples, after the site-depth filter), never from raw profiles.
+
+### Two Ratios per Genome
+
+The same observed counts are divided by two different yardsticks, and both are reported:
+
+| Ratio | Possible sites counted over | Where |
+|-------|-----------------------------|-------|
+| **Whole-gene** | every codon of every gene that has at least one codon event | `*_mag_summary_ng86.tsv`, `dnds_mouse_genome_*.tsv` |
+| **Global** | only the codons that changed, each once | `*_global_dnds_ng86_summary.tsv`, `dnds_mouse_genome_global_*.tsv` |
+
+Both equal `(observed NS / observed S) × (possible S / possible NS)`; they differ only in the mix of possible sites. Small example: a subject has 2 non-synonymous and 2 synonymous events.
+
+| | Possible NS | Possible S | dN | dS | dN/dS |
+|---|---|---|---|---|---|
+| Whole-gene (all codons of the genes hit) | 20 | 4 | 2/20 = 0.10 | 2/4 = 0.50 | 0.20 |
+| Global (the changed codons only) | 9 | 3 | 2/9 = 0.22 | 2/3 = 0.67 | 0.33 |
+
+The two tend to come closer as the number of events grows; with a handful of events they can differ noticeably. In the global table `dN` and `dS` are not proportions and can exceed 1.
+
 ### Workflow Integration
 
-dN/dS analysis follows statistical testing:
+dN/dS follows statistical testing:
 
 ```text
-Statistical tests → p_value_summary.py → significant sites
-                                                   ↓
-                  alleleflux-dnds-from-timepoints → dN/dS ratios
+Statistical tests → alleleflux-p-value-summary → significant sites (one table per comparison)
+                                                        ↓
+     alleleflux-dnds-from-timepoints   (one job per subject of a cell)
+                                                        ↓
+     alleleflux-dnds-rollup            (one job per cell → four tables)
 ```
 
-**Required inputs:**
+Turn it on with `analysis.use_dnds: true` (longitudinal data only) and choose the test whose significant sites are used with `dnds.dn_ds_test_type` ([configuration](../reference/configuration.md#dnds)). The work is split into **cells**, and nothing is pooled across them:
 
-1. Significant sites file from `alleleflux-p-value-summary`
-2. Profile files for ancestral/derived timepoints
-3. Prodigal gene predictions
-4. Reference FASTA
+| Kind of test | A cell is | Folder |
+|--------------|-----------|--------|
+| Within-group (`single_sample_*`, `lmm_across_time`, `cmh_across_time`) | a timepoint pair + a group | `dnds_analysis/{earlier}_{later}/{group}/` |
+| Between-group (`two_sample_*`, `lmm`, `cmh`) | a comparison + one of its groups | `dnds_analysis/{earlier}_{later}-{groupA}_{groupB}/{group}/` |
+
+With a within-group test each group is analysed with its own subjects at its own significant sites. A group that appears in several comparisons of the same timepoint pair (a shared control, for example) is one cell: its sites are the union of its significant sites in those comparisons' tables. With a between-group test the sites belong to the comparison, and each of its two groups is a cell analysed at those same sites.
+
+**Inputs of a subject's job:**
+
+1. The cell's per-site results table(s) from `alleleflux-p-value-summary`
+2. The allele-frequency cache of the two timepoints
+3. Prodigal gene predictions (nucleotide FASTA)
+
+When strain turnover is on (`analysis.use_strain_turnover: true`), the roll-up waits for the strain tables and copies each subject's strain-background word onto its rows.
 
 ## Usage
 
-### Basic Command
+Inside the workflow nothing needs to be run by hand. The commands below are what the two rules run, and can be used on their own.
+
+### One Subject
 
 ```bash
 alleleflux-dnds-from-timepoints \
-    --input significant_sites_summary.tsv \
-    --output output_dir/ \
-    --mag_id Bacteroides_001 \
+    --significant_sites p_value_summary/pre_post-treatment_control/p_value_summary_single_sample_pre_post-treatment_control.tsv \
+    --test-type single_sample_tTest \
+    --group-analyzed treatment \
+    --p_value_column q_value \
+    --p_value_threshold 0.05 \
+    --ancestral_sample_id subj1_pre \
+    --derived_sample_id subj1_post \
+    --ancestral_timepoint pre \
+    --derived_timepoint post \
     --cache_dir allele_freq_cache/ \
     --prodigal_fasta genes.fna \
-    --fasta reference.fasta \
-    --ancestral_timepoint pre \
-    --derived_timepoint post
+    --outdir dnds_analysis/pre_post/treatment/subj1 \
+    --prefix subj1
 ```
 
 ### Key Parameters
 
 | Parameter | Description |
 |-----------|-------------|
-| `--input` | Significant sites TSV from `p_value_summary` |
-| `--mag_id` | MAG identifier to analyze |
+| `--significant_sites` | One or more per-site results tables from `alleleflux-p-value-summary`. Several tables are united: a site significant in at least one is used, once |
+| `--test-type` | Keep only rows of this test, as written in the table's `test_type` column (e.g. `single_sample_tTest`, `two_sample_paired_tTest`, `CMH`, `LMM`) |
+| `--group-analyzed` | Keep only the rows of this group (within-group tests). A table without a `group_analyzed` column stops the command |
 | `--p_value_column` | `q_value` (FDR-corrected) or `min_p_value` (default: `q_value`) |
 | `--p_value_threshold` | Significance cutoff (default: 0.05) |
-| `--test_type` | Filter by test (e.g., `two_sample_paired_tTest`) |
-| `--group_analyzed` | Filter by group |
-| `--ancestral_timepoint` | Earlier timepoint for sequence reconstruction |
-| `--derived_timepoint` | Later timepoint for comparison |
+| `--ancestral_sample_id`, `--derived_sample_id` | The subject's earlier and later sample |
+| `--ancestral_timepoint`, `--derived_timepoint` | The two timepoint labels (they name the cache files) |
+| `--cache_dir` | The run's `allele_freq_cache/` folder |
+| `--mag_ids` | Optional: restrict the job to these genomes (default: every genome with a significant site) |
+| `--cpus` | Genomes worked on at the same time |
 
-### Advanced Examples
+### A Group Shared by Several Comparisons
 
-**Filter by test type and group:**
+Give every table that holds the group's rows; the sites are united.
 
 ```bash
 alleleflux-dnds-from-timepoints \
-    --input p_value_summary.tsv \
-    --output dnds_results/ \
-    --mag_id Lachnospira_002 \
-    --test_type two_sample_paired_tTest \
-    --group_analyzed treatment \
-    --p_value_column q_value \
-    --p_value_threshold 0.01 \
+    --significant_sites \
+        p_value_summary/pre_post-fat_control/p_value_summary_single_sample_pre_post-fat_control.tsv \
+        p_value_summary/pre_post-lean_control/p_value_summary_single_sample_pre_post-lean_control.tsv \
+    --test-type single_sample_tTest \
+    --group-analyzed control \
+    --ancestral_sample_id subj7_pre --derived_sample_id subj7_post \
+    --ancestral_timepoint pre --derived_timepoint post \
     --cache_dir allele_freq_cache/ \
     --prodigal_fasta genes.fna \
-    --fasta ref.fasta \
-    --ancestral_timepoint day0 \
-    --derived_timepoint day30
+    --outdir dnds_analysis/pre_post/control/subj7 --prefix subj7
 ```
 
-**Process multiple MAGs:**
+### The Cell's Tables
+
+Once every subject of a cell has finished:
 
 ```bash
-for mag in $(cat mag_list.txt); do
-    alleleflux-dnds-from-timepoints \
-        --input p_value_summary.tsv \
-        --output dnds_results/ \
-        --mag_id $mag \
-        --cache_dir allele_freq_cache/ \
-        --prodigal_fasta genes.fna \
-        --fasta ref.fasta \
-        --ancestral_timepoint pre \
-        --derived_timepoint post
-done
+alleleflux-dnds-rollup \
+    --cell_dir dnds_analysis/pre_post/treatment \
+    --subjects subj1 subj2 subj3 subj4 \
+    --metadata metadata.tsv \
+    --group treatment \
+    --timepoints pre_post \
+    --strain_turnover_dir strain_turnover/ \
+    --out_mouse_genome dnds_analysis/pre_post/treatment/dnds_mouse_genome_pre_post_treatment.tsv \
+    --out_mouse_gene dnds_analysis/pre_post/treatment/dnds_mouse_gene_pre_post_treatment.tsv \
+    --out_genome dnds_analysis/pre_post/treatment/dnds_genome_pre_post_treatment.tsv \
+    --out_mouse_genome_global dnds_analysis/pre_post/treatment/dnds_mouse_genome_global_pre_post_treatment.tsv
 ```
+
+`--strain_turnover_dir` is optional. Every subject listed must have a finished folder; a missing one stops the command instead of being left out silently.
 
 ## Output Files
 
-### Codon Events File
+Full column lists are in the [Output Files Reference](../reference/outputs.md#dnds-analysis-outputs). In short:
 
-**Path:** `{output}/{mag}_codon_events_ng86.tsv.gz`
+```text
+dnds_analysis/{scope}/{group}/
+├── dnds_mouse_genome_{scope}_{group}.tsv         # subject × genome, whole-gene ratio
+├── dnds_mouse_gene_{scope}_{group}.tsv           # subject × genome × gene
+├── dnds_genome_{scope}_{group}.tsv               # one row per genome
+├── dnds_mouse_genome_global_{scope}_{group}.tsv  # subject × genome, global ratio
+└── {subject}/
+    ├── {subject}_genome_status.tsv
+    └── {mag}/{subject}_{mag}_{test}_{p_col}_*.tsv   (+ *_ancestral_orfs.ffn)
+```
 
-Codon-level substitution details with path-averaged counts.
+("mouse" in the file names means subject.)
 
-| Column | Type | Description |
-|--------|------|-------------|
-| `gene_id` | str | Gene identifier |
-| `codon_number` | int | Position in gene (1-based) |
-| `codon_before` | str | Ancestral codon |
-| `codon_after` | str | Derived codon |
-| `aa_before`, `aa_after` | str | Amino acids |
-| `k` | int | Number of changed positions (1, 2, or 3) |
-| `fractional_S` | float | Path-averaged synonymous count |
-| `fractional_NS` | float | Path-averaged non-synonymous count |
-| `potential_S`, `potential_N` | float | Expected S/N sites for this codon |
+### Per-Subject Files
 
-### Gene Summary File
+| File | One row per | Key columns |
+|------|-------------|-------------|
+| `{subject}_genome_status.tsv` | genome with a significant site | `status` (`analysed` or `sample_not_in_cache`), `n_significant_sites`, `n_codon_events` |
+| `*_codon_events_ng86.tsv` | changed codon | `ancestral_codon`, `derived_codon`, `ancestral_aa`, `derived_aa`, `k`, `frac_S`, `frac_NS`, `potential_S_codon`, `potential_NS_codon` |
+| `*_gene_summary_ng86.tsv` | gene with a changed codon | `total_frac_s`, `total_frac_ns`, `num_codon_events`, `potential_S_sites_gene`, `potential_NS_sites_gene`, `dN`, `dS`, `dN_dS_ratio` |
+| `*_mag_summary_ng86.tsv` | genome (one row) | `total_frac_ns`, `total_frac_s`, `num_genes`, `potential_NS_sites`, `potential_S_sites`, `dN`, `dS`, `dN_dS_ratio` (whole-gene ratio) |
+| `*_global_dnds_ng86_summary.tsv` | metric (`Metric` / `Value`) | counts of codons by `k`, possible and observed sites, `Global dN/dS (pNS/pS)` (global ratio) |
+| `*_ancestral_orfs.ffn` | gene | the gene rebuilt from the earlier sample, named `ancestral_{gene_id}` |
 
-**Path:** `{output}/{mag}_gene_summary_ng86.tsv.gz`
+The status table is what tells an empty result apart from a missing one: `analysed` with `n_codon_events` 0 means the sites were examined and no majority base changed; `sample_not_in_cache` means one of the subject's two samples did not pass QC for that genome.
 
-Gene-level dN/dS ratios.
+### Cell Tables
 
-| Column | Description |
-|--------|-------------|
-| `gene_id` | Gene identifier |
-| `dN_dS` | dN/dS ratio |
-| `pS`, `pN` | Proportional synonymous/non-synonymous rates |
-| `observed_S`, `observed_N` | Total path-averaged counts |
-| `potential_S`, `potential_N` | Total expected S/N sites |
-| `num_codons_changed` | Count of changed codons |
-| `num_significant_sites` | Count of significant positions in gene |
-
-### MAG Summary File
-
-**Path:** `{output}/{mag}_mag_summary_ng86.tsv.gz`
-
-MAG-level dN/dS summary.
-
-| Column | Description |
-|--------|-------------|
-| `mag_id` | MAG identifier |
-| `dN_dS` | Overall MAG dN/dS |
-| `num_genes` | Total genes analyzed |
-| `num_codons_changed` | Total changed codons across MAG |
-
-### Global Summary File
-
-**Path:** `{output}/{mag}_global_summary_ng86.tsv`
-
-Single-row summary of entire analysis.
-
-Contains aggregate `dN_dS`, total sites analyzed, and overall statistics.
+| File | One row per | Use it for |
+|------|-------------|-----------|
+| `dnds_mouse_genome_*.tsv` | subject and genome | the per-subject whole-gene ratio, with `status`, `replicate` and (optionally) `strain_background` |
+| `dnds_mouse_genome_global_*.tsv` | subject and genome | the per-subject global ratio |
+| `dnds_mouse_gene_*.tsv` | subject, genome and gene | gene-level counts across subjects |
+| `dnds_genome_*.tsv` | genome | how many subjects were examined, had changes, had a defined ratio; median / min / max of the whole-gene ratio |
 
 ## Interpreting Results
 
@@ -206,7 +240,16 @@ Contains aggregate `dN_dS`, total sites analyzed, and overall statistics.
 | 1.3 - 3.0 | Positive selection | Antibiotic resistance genes |
 | > 3.0 | Strong positive selection | Host-pathogen interaction genes |
 
-**NaN values:** Occur when no synonymous substitutions observed (pS = 0). Common in short genes or low-divergence comparisons.
+**Empty ratio:** `dN_dS_ratio` is empty when no synonymous change was observed (dS = 0). Common for single genes, which often hold one codon event.
+
+### Reading Within-Subject Ratios
+
+These ratios compare two samples of the same subject at sites chosen because they changed, so a few habits help:
+
+- **Compare within a cell, not against 1 alone.** Set a genome's ratio against the other genomes and subjects of the same cell before calling it high or low.
+- **A changed majority base is not always a new mutation.** It can also be a shift between strains that were both already present. With strain turnover on, the `strain_background` column shows which subjects had a strain replacement or a dominant-strain change for that genome.
+- **Check how many subjects carry the number.** In `dnds_genome_*.tsv`, compare `n_mice_with_changes` with `n_mice_ratio_defined`. The median leans low: a subject with non-synonymous but no synonymous change has no ratio and drops out, while a subject with synonymous but no non-synonymous change stays in at 0.
+- **Gene-level ratios are coarse.** With one or two codon events a gene's ratio is 0, empty, or very large; use the gene table for counts across subjects rather than for single ratios.
 
 ### Understanding k-Values
 
@@ -244,15 +287,27 @@ Higher k-values may indicate:
 
 **Workflow:**
 
-```bash
-# Run dN/dS analysis
-alleleflux-dnds-from-timepoints --input p_val_summary.tsv --output dnds/ --mag_id MAG001 [...]
+```python
+import pandas as pd
 
-# Filter gene summary for high dN/dS
-awk '$3 > 1' dnds/MAG001_gene_summary_ng86.tsv.gz | gzip -cd | sort -k3,3nr > genes_under_selection.tsv
+# One cell's gene table: subject x genome x gene (names read as text)
+genes = pd.read_csv(
+    "dnds_analysis/pre_post/treatment/dnds_mouse_gene_pre_post_treatment.tsv",
+    sep="\t",
+    dtype={"subjectID": str, "replicate": str, "mag_id": str, "gene_id": str},
+)
+
+# Per gene: in how many subjects and replicates it changed, and its summed counts
+per_gene = genes.groupby(["mag_id", "gene_id"]).agg(
+    n_subjects=("subjectID", "nunique"),
+    n_replicates=("replicate", "nunique"),
+    total_ns=("total_frac_ns", "sum"),
+    total_s=("total_frac_s", "sum"),
+)
+print(per_gene.sort_values("n_subjects", ascending=False).head(20))
 ```
 
-**Interpretation:** Genes with dN/dS > 1 are candidates for adaptive evolution.
+**Interpretation:** A gene with non-synonymous changes in many subjects and replicates of a cell is a stronger candidate than a gene with a high ratio in one subject.
 
 ### Use Case 2: Comparing Selection Across MAGs
 
@@ -261,19 +316,12 @@ awk '$3 > 1' dnds/MAG001_gene_summary_ng86.tsv.gz | gzip -cd | sort -k3,3nr > ge
 **Workflow:**
 
 ```bash
-# Process multiple MAGs
-for mag in MAG001 MAG002 MAG003; do
-    alleleflux-dnds-from-timepoints --input p_val_summary.tsv --mag_id $mag --output dnds/ [...]
-done
-
-# Extract MAG-level dN/dS
-for mag in dnds/*_mag_summary_ng86.tsv.gz; do
-    echo "$(basename $mag)"
-    gzip -cd $mag | awk 'NR==2 {print $3}'
-done
+# One row per genome of the cell: subjects examined, subjects with changes,
+# subjects with a defined ratio, and the median / min / max ratio
+column -t -s $'\t' dnds_analysis/pre_post/treatment/dnds_genome_pre_post_treatment.tsv | less -S
 ```
 
-**Interpretation:** MAGs with higher dN/dS may be under stronger selective pressure.
+**Interpretation:** Compare genomes within the same cell, and only where enough subjects have a defined ratio (`n_mice_ratio_defined`). Keep cells separate: a different group or timepoint pair is a different table.
 
 ### Use Case 3: Pathway-Level Analysis
 
@@ -293,6 +341,12 @@ awk '{pathway=$5; dnds=$3; sum[pathway]+=dnds; count[pathway]++}
 **Interpretation:** Pathways with elevated mean dN/dS suggest functional adaptation.
 
 ## Limitations and Considerations
+
+### Majority-Base Calls at Low Depth
+
+- A change is called from the **majority base** of each of the subject's two samples. There is no minimum read depth for that call: a position covered by two reads counts as much as one covered by two hundred.
+- **Ties.** When two bases share the top count, the reference base is taken if it is one of them; otherwise one of the tied bases is picked **at random, without a fixed seed**. Two runs on the same data can therefore differ at such positions. They sit at very low depth (for example two reads, one for each of two bases, neither of them the reference base).
+- At thinly covered genomes many "changes" may be sampling noise between two small sets of reads rather than real shifts. Check the genome's coverage before reading its ratio.
 
 ### Low Coverage Regions
 
@@ -329,32 +383,44 @@ awk '{pathway=$5; dnds=$3; sum[pathway]+=dnds; count[pathway]++}
 
 ## Troubleshooting
 
-**Error: "Required columns not found"**
-: Check significant sites file has columns: `mag_id`, `contig`, `position`, `gene_id`, `q_value` or `min_p_value`
+**Error: "Column(s) [...] not found in the results table"**
+: The table lacks a column the job needs: `mag_id`, `contig`, `position`, `gene_id`, the chosen p-value column, `test_type`, or `group_analyzed` when `--group-analyzed` is given. The command stops rather than skip the filter, because skipping it would hand the job another group's sites.
+
+**A subject's folder holds only a status table and a `no_eligible_mags` marker**
+: No genome has a significant site for that cell (test, group and cutoff). This is a valid result, not an error.
+
+**Status `sample_not_in_cache`**
+: The subject's earlier or later sample did not pass QC for that genome, so it has no rows in the genome's cache. Nothing could be examined; the row is kept so the case is visible.
+
+**Status `analysed` with 0 codon events**
+: The sites were examined and the subject's majority base did not change at any of them. Sites that are significant for the group as a whole often do not flip the majority in every subject.
 
 **Warning: "Reference base mismatch"**
-: Profile data reference doesn't match FASTA. Verify consistent reference used throughout workflow.
+: The reference base stored in the cache does not match the Prodigal gene sequence. Verify that the same reference was used throughout the workflow.
 
-**Many NaN dN/dS values**
-: - No synonymous substitutions observed (pS=0) – common in short genes or low divergence
-  - Solution: Use longer time intervals or filter for genes with k≥2
+**Many empty dN/dS values**
+: No synonymous change was observed (dS = 0). Common for single genes and for subjects with few codon events; read counts across subjects instead of single ratios.
 
-**Script runs slowly**
-: - Large number of significant sites → long runtime
-  - Solution: Use stricter p-value threshold or parallelize across MAGs
+**The roll-up stops with "No strain-turnover table for ..."**
+: `--strain_turnover_dir` was given but the folder has no table for a genome dN/dS reports on. Inside the workflow the strain step runs first; when running by hand, run it first or leave the flag out.
+
+**Jobs run slowly**
+: Each job reads its subject's two samples out of every genome's cache files, which hold all samples of a timepoint. Time grows with the number of genomes that have significant sites and with the size of those cache files; give the job several `--cpus` to work on genomes side by side.
 
 ### Validation
 
 Sanity checks:
 
 ```bash
-# Check potential sites make sense (should sum to ~3× gene length)
-gzip -cd *_potential_sites_ng86.tsv.gz | awk '{s+=$2; n+=$3} END {print "S:", s, "N:", n, "Ratio:", n/s}'
+# Each changed codon: synonymous + non-synonymous counts add up to k,
+# and its possible sites add up to 3
+awk -F'\t' 'NR==1 {for (i=1; i<=NF; i++) c[$i]=i; next}
+     {print $c["k"], $c["frac_S"] + $c["frac_NS"], $c["potential_S_codon"] + $c["potential_NS_codon"]}' \
+    *_codon_events_ng86.tsv | sort | uniq -c
 
-# Expected N/S ratio ~2.5-3 for typical bacterial genes
-
-# Check codon events have fractional counts summing correctly
-gzip -cd *_codon_events_ng86.tsv.gz | awk '$9 != "" {print $9, $10}' | head
+# The global table's observed counts equal the MAG summary's
+cat *_mag_summary_ng86.tsv
+grep "Observed" *_global_dnds_ng86_summary.tsv
 ```
 
 ## Further Reading

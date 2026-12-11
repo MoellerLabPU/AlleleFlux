@@ -246,8 +246,8 @@ dN/dS analysis is **only applicable to longitudinal data** (`data_type: longitud
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `p_value_column` | `q_value` | Column name to use for significance in dN/dS calculations. |
-| `dn_ds_test_type` | `two_sample_unpaired_tTest` | Type of statistical test to use for dN/dS analysis. |
+| `p_value_column` | `q_value` | The column a site must pass to count as significant: `q_value` (FDR-corrected) or `min_p_value` (raw). The cutoff is [`statistics.p_value_threshold`](#statistics). |
+| `dn_ds_test_type` | `two_sample_paired_tTest` | The test whose significant sites feed dN/dS. One of `two_sample_paired_tTest`, `two_sample_paired_Wilcoxon`, `two_sample_unpaired_tTest`, `two_sample_unpaired_MannWhitney` (each also with an `_abs` ending), `single_sample_tTest`, `single_sample_Wilcoxon`, `lmm`, `lmm_across_time`, `cmh`, `cmh_across_time`. Pick a test the run performs. A misspelt value stops the run while the Snakefile is read. |
 
 **Example:**
 
@@ -256,6 +256,17 @@ dnds:
   p_value_column: q_value
   dn_ds_test_type: two_sample_unpaired_tTest
 ```
+
+**The test type decides the layout.** dN/dS is worked out per subject (earlier sample against later sample) inside a *cell*, and what a cell is depends on the kind of test:
+
+| Kind of test | `dn_ds_test_type` values | A cell is | Folder |
+|--------------|--------------------------|-----------|--------|
+| Within-group (sites that changed inside one group) | `single_sample_*`, `lmm_across_time`, `cmh_across_time` | a timepoint pair + a group | `dnds_analysis/{earlier}_{later}/{group}/` |
+| Between-group (sites that differ between two groups) | `two_sample_*`, `lmm`, `cmh` | a comparison + one of its groups | `dnds_analysis/{earlier}_{later}-{groupA}_{groupB}/{group}/` |
+
+With a within-group test, a group that appears in several comparisons of the same timepoint pair (a shared control, for example) is analysed **once**, at the union of its significant sites in those comparisons. Example: comparisons `fat` vs `control` and `lean` vs `control` at `pre`→`post` give three cells (`pre_post/fat`, `pre_post/lean`, `pre_post/control`) with a within-group test and four cells with a between-group test (`pre_post-fat_control/fat`, `pre_post-fat_control/control`, `pre_post-lean_control/lean`, `pre_post-lean_control/control`).
+
+A cell exists only when at least one genome is eligible for the test in that group and at least one subject of the group is sampled at both timepoints. Each cell runs one `dnds_from_timepoints` job per subject and one `dnds_rollup` job; both rule names can be used under `resources_override`. The files are described in the [Output Files Reference](outputs.md#dnds-analysis-outputs). When [`analysis.use_strain_turnover`](#analysis) is on, the roll-up also copies each subject's strain-background word onto its rows.
 
 ---
 

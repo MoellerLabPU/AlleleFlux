@@ -127,8 +127,9 @@ zcat $OUT/significance_tests/two_sample_paired_pre_post-treatment_control/MAG_00
 column -t -s $'\t' \
   $OUT/scores/processed/combined/phylum/scores_two_sample_paired-pre_post-treatment_control-phylum.tsv
 
-# dN/dS output directories (one per subject pair)
-ls $OUT/dnds_analysis/pre_post-treatment_control/
+# dN/dS: one folder per group of the comparison, holding one folder per
+# subject and the group's four roll-up tables (dnds_*.tsv)
+ls $OUT/dnds_analysis/pre_post-treatment_control/treatment/
 ```
 
 ---
@@ -178,8 +179,8 @@ longitudinal/
 ├── scores/                                             # Parallel-evolution scores by taxonomy
 │   └── processed/combined/{phylum,genus,MAG}/
 ├── outlier_genes/                                      # Per-gene outlier scores
-├── dnds_analysis/                                      # dN/dS per subject pair
-│   └── pre_post-treatment_control/{subj1,subj2,subj3,subj4}/
+├── dnds_analysis/                                      # dN/dS: per group, one folder per subject + roll-up tables
+│   └── pre_post-treatment_control/{treatment,control}/{subject}/
 └── preprocessing_eligibility/                          # Positions passing preprocessing filters
 ```
 

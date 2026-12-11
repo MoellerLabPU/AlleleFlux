@@ -148,8 +148,9 @@ column -t -s $'\t' \
 # 3. Inspect outlier genes for a specific MAG
 zcat $OUT/outlier_genes/pre_post-treatment_control/*_outlier_genes.tsv.gz | head
 
-# 4. View dN/dS results
-zcat $OUT/dnds_analysis/pre_post-treatment_control/*_gene_summary_ng86.tsv.gz | head
+# 4. View dN/dS results (one row per genome, for one group of the comparison)
+column -t -s $'\t' \
+  $OUT/dnds_analysis/pre_post-treatment_control/treatment/dnds_genome_pre_post-treatment_control_treatment.tsv
 ```
 
 See [Output Files Reference](../reference/outputs.md) for complete file format specifications.
@@ -195,16 +196,19 @@ alleleflux-qc \
     --output_dir qc/ \
     --breadth_threshold 0.1
 
-# Calculate dN/dS for a MAG
+# Calculate dN/dS for one subject (earlier sample vs later sample)
 alleleflux-dnds-from-timepoints \
-    --input p_value_summary.tsv \
-    --output dnds/ \
-    --mag_id Bacteroides_001 \
+    --significant_sites p_value_summary.tsv \
+    --test-type two_sample_paired_tTest \
+    --mag_ids Bacteroides_001 \
+    --ancestral_sample_id subj1_pre \
+    --derived_sample_id subj1_post \
+    --ancestral_timepoint pre \
+    --derived_timepoint post \
     --cache_dir allele_freq_cache/ \
     --prodigal_fasta genes.fna \
-    --fasta reference.fa \
-    --ancestral_timepoint pre \
-    --derived_timepoint post
+    --outdir dnds/subj1 \
+    --prefix subj1
 ```
 
 For complete CLI documentation: `alleleflux-<tool> --help` or see [CLI Reference](../reference/cli_reference.md).

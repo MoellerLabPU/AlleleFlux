@@ -270,10 +270,45 @@ statistics:
 
 # dN/dS Analysis Parameters
 # -------------------------
-# Configuration for evolutionary rate analysis
+# Configuration for evolutionary rate analysis (longitudinal data only; read
+# only when analysis.use_dnds is True).
+#
+# dN/dS is worked out per subject: the subject's earlier sample is compared with
+# its later sample at the significant sites of ONE test, chosen below.  That
+# choice also decides how the work is split into "cells" (one folder each):
+#
+#   * a WITHIN-group test (single_sample_tTest, single_sample_Wilcoxon,
+#     lmm_across_time, cmh_across_time) finds the sites that changed inside one
+#     group, so a cell is a timepoint pair + a group:
+#         dnds_analysis/<earlier>_<later>/<group>/
+#     A group listed in several comparisons of the same timepoint pair is
+#     analysed ONCE, at the union of its significant sites in those comparisons.
+#   * a BETWEEN-group test (two_sample_paired_*, two_sample_unpaired_*, lmm, cmh)
+#     finds the sites that differ between the two groups, so a cell is a
+#     comparison + one of its groups:
+#         dnds_analysis/<earlier>_<later>-<groupA>_<groupB>/<group>/
+#
+# Each cell runs one job per subject (rule dnds_from_timepoints) and then one
+# roll-up job (rule dnds_rollup) that writes four tables into the cell's folder:
+#     dnds_mouse_genome_*.tsv         one row per subject and genome (whole-gene ratio)
+#     dnds_mouse_gene_*.tsv           one row per subject, genome and gene
+#     dnds_genome_*.tsv               one row per genome (counts of subjects, median ratio)
+#     dnds_mouse_genome_global_*.tsv  one row per subject and genome (global ratio:
+#                                     changed codons only as the yardstick)
+# ("mouse" in the file names means subject.)  With use_strain_turnover: True the
+# per-subject tables also carry each subject's strain-background word.
 dnds:
-  p_value_column: "q_value"       # Column for filtering: "min_p_value" or "q_value"
-  dn_ds_test_type: "two_sample_paired_tTest"  # Test type for filtering results
+  p_value_column: "q_value"       # Column a site must pass: "q_value" (FDR-corrected) or "min_p_value" (raw).
+                                  # The cutoff itself is statistics.p_value_threshold.
+  dn_ds_test_type: "two_sample_paired_tTest"  # The test whose significant sites feed dN/dS. One of:
+                                  #   two_sample_paired_tTest, two_sample_paired_Wilcoxon (and their *_abs forms),
+                                  #   two_sample_unpaired_tTest, two_sample_unpaired_MannWhitney (and their *_abs forms),
+                                  #   single_sample_tTest, single_sample_Wilcoxon,
+                                  #   lmm, lmm_across_time, cmh, cmh_across_time
+                                  # Pick a test that this run performs (see the use_* switches above): its
+                                  # significant sites are read from that test's p_value_summary table, and a
+                                  # cell is made only where at least one genome is eligible for the test.
+                                  # A misspelt value stops the run while the Snakefile is read.
 
 # Regional Contrast Parameters
 # ----------------------------
@@ -356,11 +391,21 @@ resources:
 #     mem_step: "32G"              # Override step for memory-intensive rules
 #     time: "12:00:00"
 #   dnds_from_timepoints:          # Rule: dnds_from_timepoints
+#                                  # One job per subject of a dN/dS cell. The job works through every genome
+#                                  # with significant sites (threads_per_job genomes at a time), loads the whole
+#                                  # Prodigal gene file once, and reads the subject's two samples from each
+#                                  # genome's allele-frequency cache files.
 #     threads_per_job: 1
 #     mem_per_job: "200G"
 #     mem_step: "50G"
 #     time: "48:00:00"
 #     retries: 3                   # Override retry count for this rule
+#   dnds_rollup:                   # Rule: dnds_rollup
+#                                  # One job per dN/dS cell, after all of its subjects have finished. Gathers
+#                                  # the per-subject tables into the cell's four tables. Always single-threaded
+#                                  # (threads_per_job is not read); it only reads small TSV files.
+#     mem_per_job: "8G"
+#     time: "02:00:00"
 #   regional_contrast:             # Rule: regional_contrast
 #     mem_per_job: "16G"
 #     time: "04:00:00"

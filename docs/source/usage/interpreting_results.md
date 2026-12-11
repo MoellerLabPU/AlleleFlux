@@ -50,7 +50,7 @@ Here's a practical checklist to work through after analysis:
   
 - [ ] **Step 4: Check Outliers** - Review `outliers/{mag}_{test}_outlier_genes.tsv` files. Genes with multiple significant p-values (binomial, Poisson) are robust candidates.
   
-- [ ] **Step 5: Validate with dN/dS** - If available, run `alleleflux-dnds --timepoint_data results/` on outlier genes. High scores with dN/dS > 1 indicate positive selection.
+- [ ] **Step 5: Validate with dN/dS** - With `analysis.use_dnds: true` (longitudinal data), read the cell tables under `dnds_analysis/` for the outlier genes' genomes (see the [dN/dS Analysis Guide](dnds_analysis.md)). High scores with dN/dS > 1 indicate positive selection.
   
 - [ ] **Step 6: Cross-Reference Tests** - Compare results across statistical methods (two_sample_paired, LMM, CMH). Genes significant in 2+ methods are more robust.
 
@@ -572,9 +572,13 @@ After identifying candidate MAGs and genes, validate findings with these approac
 
 - **Positive Selection Signature** - dN/dS > 1 indicates positive (diversifying) selection; dN/dS < 1 indicates purifying selection:
   ```bash
-  # AlleleFlux includes dN/dS calculation from timepoint data
-  alleleflux-dnds --timepoint_data step2_results/ --output_dir dnds_results/ --cpus 16
+  # The workflow computes dN/dS per subject when analysis.use_dnds is true
+  # (longitudinal data). One folder per scope and group; four tables in each:
+  ls dnds_analysis/pre_post/treatment/
+  # dnds_genome_pre_post_treatment.tsv        dnds_mouse_gene_pre_post_treatment.tsv
+  # dnds_mouse_genome_pre_post_treatment.tsv  dnds_mouse_genome_global_pre_post_treatment.tsv
   ```
+  See the [dN/dS Analysis Guide](dnds_analysis.md) for the layout and for how to read the ratios.
 
 - **Interpreting Results**:
   - High score + dN/dS > 1 → Gene evolving adaptively under strong selection
@@ -587,14 +591,19 @@ After identifying candidate MAGs and genes, validate findings with these approac
   
   # Load outliers and dN/dS results
   outliers = pd.read_csv("outlier_genes.tsv", sep="\t")
-  dnds = pd.read_csv("dnds_results.tsv", sep="\t")
+  # One cell's gene table: one row per subject, genome and gene
+  dnds = pd.read_csv(
+      "dnds_analysis/pre_post/treatment/dnds_mouse_gene_pre_post_treatment.tsv",
+      sep="\t",
+      dtype={"subjectID": str, "replicate": str, "mag_id": str, "gene_id": str},
+  )
   
-  # Merge and filter
+  # Merge and filter (a gene appears once per subject in which it changed)
   combined = outliers.merge(dnds, on="gene_id", how="inner")
-  positive_selection = combined[combined["dnds_ratio"] > 1]
+  positive_selection = combined[combined["dN_dS_ratio"] > 1]
   
-  print(f"Genes with adaptive evolution signature: {len(positive_selection)}")
-  print(positive_selection[["gene_id", "gene_score_%", "dnds_ratio"]])
+  print(f"Subject-gene rows with dN/dS > 1: {len(positive_selection)}")
+  print(positive_selection[["gene_id", "subjectID", "gene_score_%", "dN_dS_ratio"]])
   ```
 
 ### Experimental Validation

@@ -498,20 +498,75 @@ alleleflux-two-sample-paired --input-df INPUT --mag-id MAG \
 
 ### `alleleflux-dnds-from-timepoints` — calculate dN/dS ratios
 
-Compute dN/dS ratios from significant evolutionary sites.
+Compute dN/dS (Nei-Gojobori 1986 with path averaging) for **one subject**: its earlier (ancestral) sample is compared with its later (derived) sample at the significant sites of one test, for every genome that has such sites. The workflow runs it once per subject of a dN/dS cell.
 
 ```bash
-alleleflux-dnds-from-timepoints --input INPUT --output OUTPUT [options]
+alleleflux-dnds-from-timepoints \
+    --significant_sites p_value_summary/pre_post-treatment_control/p_value_summary_single_sample_pre_post-treatment_control.tsv \
+    --test-type single_sample_tTest --group-analyzed treatment \
+    --p_value_column q_value --p_value_threshold 0.05 \
+    --ancestral_sample_id subj1_pre --derived_sample_id subj1_post \
+    --ancestral_timepoint pre --derived_timepoint post \
+    --cache_dir allele_freq_cache/ \
+    --prodigal_fasta genes.fna \
+    --outdir dnds_analysis/pre_post/treatment/subj1 --prefix subj1
 ```
 
 #### Arguments
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `--input` | Required | Path to input significant sites table. |
-| `--output` | Required | Output dN/dS results file. |
+| `--significant_sites` | Required | One or more per-site results tables from `alleleflux-p-value-summary`. Several tables are united: a site significant in at least one is used, once. Columns read: `mag_id`, `contig`, `position`, `gene_id`, the chosen p-value column, `test_type`, and `group_analyzed` when `--group-analyzed` is given. |
+| `--mag_ids` | every genome with a significant site | Restrict the job to these genomes. |
+| `--p_value_column` | `q_value` | `q_value` (FDR-corrected) or `min_p_value` (raw). |
+| `--p_value_threshold` | `0.05` | A site is significant at or below this value. |
+| `--test-type` | `two_sample_paired_tTest` | Keep only rows of this test (the table's `test_type` word, for example `single_sample_tTest`, `two_sample_unpaired_MannWhitney`, `CMH`, `LMM`). |
+| `--group-analyzed` | none | Keep only the rows of this group (the table's `group_analyzed` column; a table without that column stops the command). Used with within-group tests. |
+| `--ancestral_sample_id` | Required | Sample ID of the earlier sample. |
+| `--derived_sample_id` | Required | Sample ID of the later sample. |
+| `--ancestral_timepoint` | Required | Timepoint label of the earlier sample (names its cache file). |
+| `--derived_timepoint` | Required | Timepoint label of the later sample (names its cache file). |
+| `--cache_dir` | Required | The run's `allele_freq_cache/` directory. Per-site counts are read from the cache, never from raw profiles. |
+| `--prodigal_fasta` | Required | Prodigal nucleotide FASTA with the gene sequences and coordinates. |
+| `--outdir` | Required | Output directory (one sub-folder per genome is created in it). |
+| `--prefix` | `ancestral_dnds` | Prefix of the output file names (the workflow passes the subject ID). |
+| `--cpus` | all available | Genomes worked on at the same time. |
+| `--log-level` | `INFO` | Logging level. |
 
-See [dN/dS Analysis Guide](../usage/dnds_analysis.md) for detailed workflow.
+A site is used only when it names exactly one gene. The command writes `{prefix}_genome_status.tsv` (one row per genome: `analysed` or `sample_not_in_cache`) and, per genome with a changed codon, the codon-event, gene, MAG and global tables. When no genome has a significant site it writes a header-only status table and an empty `no_eligible_mags` marker, and ends without an error. See [Outputs](outputs.md#dnds-analysis-outputs) for the columns and the [dN/dS Analysis Guide](../usage/dnds_analysis.md) for the method.
+
+### `alleleflux-dnds-rollup` — gather one dN/dS cell into four tables
+
+Gather the per-subject results of one dN/dS cell (one scope and one group) into four tables. It reads only what `alleleflux-dnds-from-timepoints` wrote; nothing is recomputed and nothing is pooled across cells.
+
+```bash
+alleleflux-dnds-rollup \
+    --cell_dir dnds_analysis/pre_post/treatment \
+    --subjects subj1 subj2 subj3 subj4 \
+    --metadata metadata.tsv --group treatment --timepoints pre_post \
+    --strain_turnover_dir strain_turnover/ \
+    --out_mouse_genome dnds_analysis/pre_post/treatment/dnds_mouse_genome_pre_post_treatment.tsv \
+    --out_mouse_gene dnds_analysis/pre_post/treatment/dnds_mouse_gene_pre_post_treatment.tsv \
+    --out_genome dnds_analysis/pre_post/treatment/dnds_genome_pre_post_treatment.tsv \
+    --out_mouse_genome_global dnds_analysis/pre_post/treatment/dnds_mouse_genome_global_pre_post_treatment.tsv
+```
+
+#### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `--cell_dir` | Required | The cell's folder (`dnds_analysis/{scope}/{group}`): one sub-folder per subject. |
+| `--subjects` | Required | The cell's subjects. Each must have a finished dN/dS folder with its status table; a missing one stops the command. |
+| `--metadata` | Required | The run's sample sheet (the subjects' replicates are read from it). |
+| `--group` | Required | The cell's group. |
+| `--timepoints` | Required | The cell's timepoint pair, `{earlier}_{later}` (used for the replicates and the strain words). |
+| `--strain_turnover_dir` | none | The `strain_turnover/` folder. When given, each per-subject row gets the subject's strain-background word for that genome and timepoint pair, and the genome table counts the subjects with changes per word. |
+| `--out_mouse_genome` | Required | Output: one row per subject and genome (whole-gene ratio). |
+| `--out_mouse_gene` | Required | Output: one row per subject, genome and gene. |
+| `--out_genome` | Required | Output: one row per genome (subjects counted, median / min / max ratio). |
+| `--out_mouse_genome_global` | Required | Output: one row per subject and genome (global ratio: changed codons only as the yardstick). |
+
+See [Outputs](outputs.md#cell-tables-roll-up) for the columns.
 
 ---
 

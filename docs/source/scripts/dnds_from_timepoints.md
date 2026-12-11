@@ -19,9 +19,11 @@ The **dN/dS ratio** (also written as ω) is the ratio of the rate of **non-synon
 
 This script integrates into the AlleleFlux workflow by:
 1. Accepting significant sites identified by [`p_value_summary.py`](../../../alleleflux/scripts/summary/p_value_summary.py)
-2. Reconstructing ancestral sequences from allele frequency profiles
-3. Identifying substitutions between timepoints
+2. Reconstructing ancestral sequences from one subject's earlier sample (read from the allele-frequency cache)
+3. Identifying the codons whose majority base changed in the same subject's later sample
 4. Calculating dN/dS ratios at multiple levels (codon, gene, MAG, global)
+
+One run is one subject. The workflow runs it for every subject of a dN/dS *cell* (a scope and a group, see Section 6), and a second script, [`dnds_rollup.py`](../../../alleleflux/scripts/evolution/dnds_rollup.py) (`alleleflux-dnds-rollup`), gathers the cell's subjects into four tables.
 
 ### Nei-Gojobori Method with Path Averaging
 
@@ -129,43 +131,53 @@ The implementation uses **two pre-computed caches** to maximize efficiency:
 
 #### Step 1: Loading and Filtering Significant Sites
 
-The `setup_and_load_data()` function:
+The `load_significant_sites()` function reads one or more per-site results tables written by [`p_value_summary.py`](../../../alleleflux/scripts/summary/p_value_summary.py), each table once, and keeps the sites of this job:
 
-1. Reads the output TSV file from [`p_value_summary.py`](../../../alleleflux/scripts/summary/p_value_summary.py)
-2. Filters for the specified MAG ID
-3. Optionally filters by test type (e.g., "two_sample_paired_tTest")
-4. Optionally filters by group analyzed
-5. Applies significance threshold using either:
+1. Rows of the chosen test (`--test-type`) and, when given, of the chosen group (`--group-analyzed`)
+2. Rows with an empty p-value are dropped (their number is logged as a warning)
+3. Rows at or below `--p_value_threshold` in the chosen column:
    - `min_p_value`: Raw p-values from statistical tests
    - `q_value`: FDR-corrected q-values (recommended)
-6. Removes sites without valid gene IDs or with multiple overlapping genes
+4. Rows that name exactly one gene (a site with no gene, or with several genes joined by a comma, cannot be placed in a codon)
 
-**Required columns in input file:**
+The surviving rows of all tables are then **united**: a site that passes in at least one table is kept, once. Several tables are given when the job's group sits in several comparisons of the same timepoint pair.
+
+The sites are split by genome, and every genome with at least one site is worked on (or only those named in `--mag_ids`).
+
+**Required columns in each table:**
 - `mag_id`: Metagenome-assembled genome identifier
 - `contig`: Contig name
 - `position`: 0-based position on the contig
 - `gene_id`: Gene identifier from Prodigal
 - Selected p-value column (`min_p_value` or `q_value`)
+- `test_type` (when `--test-type` is given, which it is by default)
+- `group_analyzed` (when `--group-analyzed` is given)
 
-#### Step 2: Loading Profile Data
+A missing column stops the command: skipping a filter would hand the job another test's or another group's sites.
 
-Profile data from [`profile_mags.py`](../../../alleleflux/scripts/analysis/profile_mags.py) provides allele frequency information:
+**No significant site at all** is a valid result: the command writes a header-only status table and an empty `no_eligible_mags` marker, and ends without an error.
 
-**Profile format (TSV):**
+#### Step 2: Loading the Two Samples' Counts
+
+The `load_sample_counts()` function reads the subject's earlier and later sample out of the genome's **allele-frequency cache** (`--cache_dir`, one Parquet file per genome and timepoint). The cache holds QC-passing samples only, after the site-depth filter, so dN/dS sees exactly the positions every other per-site step sees. Raw profiles are not read.
+
+**Columns used:**
 ```
-contig  position  ref_base  gene_id  A  T  G  C  coverage
-contig1 1000      G         gene_1   5  2  150 3  160
-contig1 1001      A         gene_1   148 4  2   6  160
+contig  position  ref_base  gene_id  total_coverage  A  C  G  T
+contig1 1000      G         gene_1   160             5  3  150 2
+contig1 1001      A         gene_1   160             148 6 2   4
 ```
 
-Each row represents a variable site with counts for each nucleotide.
+Each row is one covered position of the sample, with the read count of each nucleotide.
+
+If either sample has no rows in the genome's cache (it did not pass QC for that genome), the genome gets the status `sample_not_in_cache` and is skipped; otherwise its status is `analysed`. Both are written to the per-job status table (Section 5.3).
 
 #### Step 3: Ancestral Sequence Reconstruction
 
 The `reconstruct_ancestral_sequences()` function:
 
 1. Starts with the **reference sequence** from the Prodigal FASTA file
-2. For each variable site in the ancestral profile:
+2. For each covered position of the gene in the earlier sample:
    - Determines the **major allele** using the `get_major_allele()` function
    - Handles ties by preferring the reference base or choosing randomly
 3. Substitutes major alleles into the reference sequence
@@ -174,12 +186,14 @@ The `reconstruct_ancestral_sequences()` function:
 **Major Allele Determination:**
 - Counts for each nucleotide (A, T, G, C) are compared
 - The allele with the highest count is selected
+- A position with no reads keeps the reference base
 - In case of ties, the reference base is preferred
-- If the reference isn't part of the tie, a random selection breaks the tie
+- If the reference isn't part of the tie, a random selection breaks the tie. The draw has no fixed seed, so two runs on the same data can differ at such positions (they sit at very low depth, for example one read each for two bases)
+- There is no minimum read depth for a majority call
 
 #### Step 4: Identifying Substitutions with NG86 Path Averaging
 
-The `find_substitutions()` function (now a wrapper) calls `analyze_codon_substitutions_with_ng86_paths()`:
+The `analyze_codon_substitutions_with_ng86_paths()` function:
 
 1. **Groups sites by codon:**
    - For each significant site, determine which codon it belongs to
@@ -220,11 +234,11 @@ The `calculate_global_dnds_for_sites()` function implements **codon-level summat
 1. Load codon-level substitution results (from NG86 analysis)
 2. For each codon event:
    - Extract potential S/N sites for the codon
-   - Add `frac_S` and `frac_N` (fractional observed counts) to totals
+   - Add `frac_S` and `frac_NS` (fractional observed counts) to totals
    - Track unique codons using `(gene_id, codon_start_index)` tuples
 3. Sum fractional counts across all codons:
    - `Total_observed_S = Σ(frac_S_codon_i)`
-   - `Total_observed_NS = Σ(frac_N_codon_i)`
+   - `Total_observed_NS = Σ(frac_NS_codon_i)`
 4. Calculate rates and ratio:
    - `pS = Total_observed_S / Total_potential_S`
    - `pN = Total_observed_NS / Total_potential_N`
@@ -237,7 +251,7 @@ The `calculate_global_dnds_for_sites()` function implements **codon-level summat
 
 **Example:**
 
-| Codon | k | frac_S | frac_N | Potential S | Potential N |
+| Codon | k | frac_S | frac_NS | Potential S | Potential N |
 |-------|---|--------|--------|-------------|-------------|
 | ATG→CTT | 2 | 0.5 | 1.5 | 0.0 | 3.0 |
 | GTA→GTG | 1 | 1.0 | 0.0 | 0.67 | 2.33 |
@@ -423,15 +437,15 @@ mag_id: MAG_001
 contig: contig_1
 position: 1020,1021  (both positions listed)
 gene_id: gene_12345
-codon_before: GTA
-codon_after: ACA
-aa_before: V
-aa_after: T
+ancestral_codon: GTA
+derived_codon: ACA
+ancestral_aa: V
+derived_aa: T
 k: 2
 frac_S: 0.0
-frac_N: 2.0
-potential_S_sites_codon: 0.67
-potential_N_sites_codon: 2.33
+frac_NS: 2.0
+potential_S_codon: 0.67
+potential_NS_codon: 2.33
 ```
 
 **Interpretation:** Even though both pathways yielded the same classification (all NS), the NG86 approach correctly accounts for the path-dependent nature of multi-position changes.
@@ -442,7 +456,7 @@ Let's calculate a global dN/dS ratio with NG86 path-averaged data.
 
 **Data:**
 
-| Codon Event | Gene | Codon Start | k | Codon Before→After | frac_S | frac_N | S_codon | N_codon |
+| Codon Event | Gene | Codon Start | k | Codon Before→After | frac_S | frac_NS | S_codon | N_codon |
 |-------------|------|-------------|---|-------------------|--------|--------|---------|---------|
 | Event 1 | gene_1 | 21 | 2 | GTA→ACA | 0.0 | 2.0 | 0.67 | 2.33 |
 | Event 2 | gene_1 | 24 | 1 | CCT→CCA | 1.0 | 0.0 | 0.33 | 2.67 |
@@ -489,9 +503,9 @@ All three events are in different codons, so all contribute to potential sites.
 - `table` (CodonTable): Biopython genetic code table
 
 **Output:**
-- Tuple of (frac_S, frac_N, k_value) where:
+- Tuple of (frac_S, frac_NS, k_value) where:
   - `frac_S`: Average synonymous count across valid pathways
-  - `frac_N`: Average non-synonymous count across valid pathways
+  - `frac_NS`: Average non-synonymous count across valid pathways
   - `k_value`: Number of positions that differ
 
 **Algorithm:**
@@ -521,7 +535,7 @@ frac_s, frac_n, k = _enumerate_ng86_paths("ATG", "CTT", table)
 - None (uses NCBI genetic code table 11 internally)
 
 **Output:**
-- Dictionary mapping `(codon1, codon2)` tuples to `(frac_S, frac_N, k)` tuples
+- Dictionary mapping `(codon1, codon2)` tuples to `(frac_S, frac_NS, k)` tuples
 
 **Key points:**
 - Called once at script startup
@@ -650,11 +664,11 @@ potential_sites = calculate_potential_sites_for_gene(gene_seq)
 **Output:**
 - DataFrame with one row per codon event, containing:
   - Codon identifiers: `mag_id`, `gene_id`, `contig`, `codon_start_index`, `strand`
-  - Sequences: `codon_before`, `codon_after` (3-base strings)
+  - Sequences: `ancestral_codon`, `derived_codon` (3-base strings)
   - Alleles: `ancestral_allele`, `derived_allele` (comma-separated if k>1)
-  - Translations: `aa_before`, `aa_after`
+  - Translations: `ancestral_aa`, `derived_aa`
   - NG86 metrics: `k` (positions changed), `frac_S`, `frac_NS`, `num_valid_paths`
-  - Potential sites: `potential_S_sites_codon`, `potential_N_sites_codon`
+  - Potential sites: `potential_S_codon`, `potential_NS_codon`
   - Position tracking: `changed_positions`, contig positions, gene positions
   - Validity: `is_valid` (False if all paths hit stop codons)
 
@@ -683,17 +697,14 @@ potential_sites = calculate_potential_sites_for_gene(gene_seq)
 - `substitution_results_df` (DataFrame): Codon-level substitution results with fractional counts (from `analyze_codon_substitutions_with_ng86_paths`)
 
 **Output:**
-- Tuple of (summary_df, codon_specific_df):
-  - `summary_df`: Global dN/dS metrics including k-value distribution
-  - `codon_specific_df`: Per-codon potential S/N values with all substitution details
+- One DataFrame (`Metric` / `Value` rows): the global dN/dS metrics including the k-value distribution, or `None` when there is no codon event
 
 **Key Algorithm:**
 1. Use a set to track unique `(gene_id, codon_start_index)` tuples
 2. For each codon event:
-   - Extract potential S/N sites
-   - Add to codon-specific table
+   - Extract the codon's potential S/NS sites (`potential_S_codon`, `potential_NS_codon`)
    - Only add to global potential totals if codon not previously seen
-3. Sum fractional `frac_S` and `frac_N` across all codons (not deduplicated - each codon counted once)
+3. Sum fractional `frac_S` and `frac_NS` across all codons (not deduplicated - each codon counted once)
 4. Calculate pN, pS, and dN/dS
 5. Include statistics on k-value distribution
 
@@ -705,28 +716,45 @@ potential_sites = calculate_potential_sites_for_gene(gene_seq)
 
 ### 4.2 Data Loading and Reconstruction Functions
 
-#### `setup_and_load_data(significant_sites_path, mag_id, p_value_column, p_value_threshold, test_type, group_analyzed)`
+#### `load_significant_sites(paths, p_value_column, p_value_threshold, test_type=None, group_analyzed=None)`
 
-**Purpose:** Load and filter significant sites data.
+**Purpose:** The significant sites one job works on, from one or more results tables.
 
 **Input:**
-- `significant_sites_path` (Path): Path to p_value_summary output TSV
-- `mag_id` (str): MAG identifier to filter for
+- `paths` (list of Path): One or more p_value_summary output TSVs
 - `p_value_column` (str): "min_p_value" or "q_value"
-- `p_value_threshold` (float): Significance threshold
-- `test_type` (str, optional): Statistical test to filter for
-- `group_analyzed` (str, optional): Group name to filter for
+- `p_value_threshold` (float): A site is significant at or below this value
+- `test_type` (str, optional): Keep only rows of this test
+- `group_analyzed` (str, optional): Keep only rows of this group
 
 **Output:**
-- DataFrame of filtered significant sites, or None if no sites pass filters
+- DataFrame with columns `mag_id`, `contig`, `position`, `gene_id`, one row per site, sorted; empty (same columns) when no site survives
 
-**Filtering steps:**
-1. Validate required columns exist
-2. Filter for specified MAG ID
-3. Optionally filter by test type
-4. Optionally filter by group analyzed
-5. Apply significance threshold
-6. Remove sites without valid single gene IDs
+**Filtering steps (per table, each table read once):**
+1. Check the needed columns exist (a missing one raises `ValueError`)
+2. Keep the rows of the test type and of the group, when given
+3. Drop rows with an empty p-value, then apply the significance threshold
+4. Keep rows that name exactly one gene
+
+The tables' surviving rows are then concatenated and de-duplicated on `(mag_id, contig, position, gene_id)`.
+
+**Example:** two tables for group `c`. Table 1 holds site 5 (q = 0.01) and site 6 (q = 0.8); table 2 holds sites 5 and 6 (both q = 0.01). With threshold 0.05 the result is sites 5 and 6, each once.
+
+#### `load_sample_counts(cache_dir, mag_id, timepoint, sample_id)`
+
+**Purpose:** One sample's per-position counts of one genome, from the allele-frequency cache.
+
+**Output:**
+- DataFrame with columns `contig`, `position`, `ref_base`, `gene_id`, `total_coverage`, `A`, `C`, `G`, `T`, sorted by contig and position; `None` when the sample has no rows in that genome's cache
+
+#### `process_mag(mag_id, sites_to_process, args, prodigal_records)`
+
+**Purpose:** dN/dS of one genome for the job's subject: loads the two samples, rebuilds the ancestral genes, finds the codon events, writes the genome's files.
+
+**Output:**
+- The genome's status row: `mag_id`, `n_significant_sites`, `status` (`analysed` or `sample_not_in_cache`), `n_codon_events`
+
+`main()` runs `process_mag` for every genome in a worker pool and writes the rows as `{prefix}_genome_status.tsv`.
 
 #### `get_major_allele(row, ref_base)`
 
@@ -784,58 +812,6 @@ major = get_major_allele(row, "G")  # Returns "T" (clear winner)
 
 ### 4.3 Substitution Analysis Functions
 
-#### `find_substitutions(sites_df, ancestral_seqs, prodigal_records, derived_profile_df, ancestral_major_alleles)`
-
-**Purpose:** Wrapper function that calls the NG86 path averaging analysis pipeline.
-
-**Input:**
-- `sites_df` (DataFrame): Significant sites to check
-- `ancestral_seqs` (dict): Reconstructed ancestral sequences
-- `prodigal_records` (dict): Gene metadata
-- `derived_profile_df` (DataFrame): Derived timepoint profile data
-- `ancestral_major_alleles` (dict): Pre-computed ancestral major alleles
-
-**Output:**
-- DataFrame with codon-level substitution events including fractional S/NS counts
-
-**Algorithm:**
-1. Call `_group_sites_into_codon_events()` to transform per-site data to per-codon
-2. Call `analyze_codon_substitutions_with_ng86_paths()` to apply NG86 method
-3. Return enriched DataFrame with fractional counts and k-values
-
-**Note:** This is now a wrapper that orchestrates the NG86 pipeline. The previous per-site analysis has been replaced with codon-centric NG86 path averaging.
-
-#### `analyze_mutation_effect(gene_info, ancestral_seq, position, allele_after)`
-
-**Purpose:** Classify a specific mutation as synonymous or non-synonymous.
-
-**Input:**
-- `gene_info` (dict): Gene metadata (start, end, strand)
-- `ancestral_seq` (str): Ancestral gene sequence
-- `position` (int): Contig position of mutation
-- `allele_after` (str): Derived allele (forward strand)
-
-**Output:**
-- Dictionary with mutation details, or empty dict if analysis fails
-
-**Algorithm:**
-1. Extract ancestral codon using the `get_codon_from_site()` function
-2. Handle strand orientation (complement allele for reverse strand)
-3. Create derived codon by substituting the new allele
-4. Translate both codons using Biopython
-5. Compare amino acids to determine S vs NS
-
-**Example output:**
-```python
-{
-    "codon_before": "GTA",
-    "codon_after": "ATA",
-    "aa_before": "V",
-    "aa_after": "I",
-    "mutation_type": "NS"
-}
-```
-
 #### `get_codon_from_site(position, gene_info, sequence)`
 
 **Purpose:** Convert contig position to gene position and extract the containing codon.
@@ -873,12 +849,11 @@ major = get_major_allele(row, "G")  # Returns "T" (clear winner)
 - `contig`: Contig name
 - `position`: 0-based position on contig
 - `gene_id`: Gene identifier from Prodigal annotation
-- `min_p_value`: Minimum raw p-value across tests
-- `q_value`: FDR-corrected q-value (recommended for filtering)
+- `min_p_value` or `q_value`: the column chosen with `--p_value_column` (raw p-value, or FDR-corrected q-value, recommended)
+- `test_type`: Statistical test of the row (e.g., "two_sample_paired_tTest"); read whenever `--test-type` is in force, which it is by default
+- `group_analyzed`: The group a within-group row is about; read when `--group-analyzed` is given
 
-**Optional columns:**
-- `test_type`: Statistical test used (e.g., "two_sample_paired_tTest")
-- `group_analyzed`: Group name if multiple groups were analyzed
+Columns are picked by name, so extra columns are ignored. Several tables can be given; their significant sites are united.
 
 **Example:**
 ```text
@@ -890,31 +865,18 @@ MAG_001	contig_2	5500	gene_67890	two_sample_paired_tTest	0.0001	0.005
 
 **Source:** Generated by [`p_value_summary.py`](../../../alleleflux/scripts/summary/p_value_summary.py) in the AlleleFlux workflow.
 
-#### Profile Data Files
+#### Allele-Frequency Cache
 
-**Format:** Tab-separated values (TSV), gzipped
+**Format:** Parquet, one file per genome and timepoint, holding every QC-passing sample of that timepoint
 
 **Location pattern:**
 ```
-{profile_dir}/{sample_id}/{sample_id}_{mag_id}_profiled.tsv.gz
+{cache_dir}/{timepoint}/{mag_id}_{timepoint}_allele_frequency.parquet
 ```
 
-**Required columns:**
-- `contig`: Contig name
-- `position`: 0-based position on contig
-- `ref_base`: Reference allele (forward strand)
-- `gene_id`: Gene identifier
-- `A`, `T`, `G`, `C`: Read counts for each nucleotide
-- `coverage`: Total coverage at the position
+**Columns read:** `contig`, `position` (0-based), `ref_base` (reference base, forward strand), `gene_id`, `total_coverage`, `A`, `C`, `G`, `T` (read counts), for the one sample named by `--ancestral_sample_id` or `--derived_sample_id`.
 
-**Example:**
-```text
-contig	position	ref_base	gene_id	A	T	G	C	coverage
-contig_1	1020	G	gene_12345	5	2	150	3	160
-contig_1	1021	T	gene_12345	3	148	4	5	160
-```
-
-**Source:** Generated by [`profile_mags.py`](../../../alleleflux/scripts/analysis/profile_mags.py) in the AlleleFlux workflow.
+**Source:** Written by `alleleflux-cache-allele-freq` in the AlleleFlux workflow (see [Allele-Frequency Cache](../usage/allele_freq_cache_architecture.md)). The script does not read raw profile files.
 
 #### Prodigal FASTA File
 
@@ -922,14 +884,14 @@ contig_1	1021	T	gene_12345	3	148	4	5	160
 
 **Header format:**
 ```
->gene_id # start # end # strand # partial # start_type # stop_codon
+>gene_id # start # end # strand # ID=...;partial=..;start_type=...;...
 ```
 
 **Example:**
 ```text
->gene_12345 # 1000 # 1500 # 1 # 00 # ATG # TAA
+>gene_12345 # 1000 # 1500 # 1 # ID=1_1;partial=00;start_type=ATG;rbs_motif=AGGAG;rbs_spacer=5-10bp;gc_cont=0.512
 ATGAAACGTAAAGCTTAG...
->gene_67890 # 2000 # 2400 # -1 # 00 # ATG # TAG
+>gene_67890 # 2000 # 2400 # -1 # ID=1_2;partial=00;start_type=ATG;rbs_motif=None;rbs_spacer=None;gc_cont=0.498
 ATGGCATTATCCGGTAAG...
 ```
 
@@ -943,20 +905,24 @@ ATGGCATTATCCGGTAAG...
 
 ### 5.2 Command-Line Usage
 
+One run of the command is **one subject**: its earlier (ancestral) sample against its later (derived) sample, for every genome with significant sites.
+
 #### Basic Usage
 
 ```bash
-python dnds_from_timepoints.py \
-    --significant_sites results/p_value_summary_results.tsv \
-    --mag_ids MAG_001 MAG_002 MAG_003 \
+alleleflux-dnds-from-timepoints \
+    --significant_sites results/p_value_summary/pre_post-treatment_control/p_value_summary_two_sample_paired_pre_post-treatment_control.tsv \
+    --test-type two_sample_paired_tTest \
     --p_value_column q_value \
     --p_value_threshold 0.05 \
-    --ancestral_sample_id sample_T0 \
-    --derived_sample_id sample_T1 \
-    --profile_dir results/profiles/ \
-    --prodigal_fasta annotations/genes.fasta \
-    --outdir results/dnds/ \
-    --prefix experiment1 \
+    --ancestral_sample_id subj1_pre \
+    --derived_sample_id subj1_post \
+    --ancestral_timepoint pre \
+    --derived_timepoint post \
+    --cache_dir results/allele_freq_cache/ \
+    --prodigal_fasta annotations/genes.fna \
+    --outdir results/dnds_analysis/pre_post-treatment_control/treatment/subj1 \
+    --prefix subj1 \
     --cpus 4
 ```
 
@@ -964,94 +930,144 @@ python dnds_from_timepoints.py \
 
 **Required Parameters:**
 
-- `--significant_sites`: Path to the TSV file from p_value_summary.py
-- `--mag_ids`: One or more MAG identifiers to analyze (space-separated)
-- `--ancestral_sample_id`: Sample ID representing the earlier timepoint
-- `--derived_sample_id`: Sample ID representing the later timepoint
-- `--profile_dir`: Directory containing profile subdirectories for each sample
+- `--significant_sites`: One or more per-site results TSVs from p_value_summary.py (space-separated). Several tables are united: a site significant in at least one is used, once
+- `--ancestral_sample_id`: Sample ID of the subject's earlier sample
+- `--derived_sample_id`: Sample ID of the subject's later sample
+- `--ancestral_timepoint`, `--derived_timepoint`: The two timepoint labels (they name the cache files)
+- `--cache_dir`: The run's `allele_freq_cache/` directory
 - `--prodigal_fasta`: Path to Prodigal gene predictions FASTA
 - `--outdir`: Output directory for results
 
 **Optional Parameters:**
 
+- `--mag_ids`: Restrict the job to these genomes (space-separated) [default: every genome with a significant site]
 - `--p_value_column`: Column for filtering ["min_p_value" or "q_value", default: "q_value"]
   - Use "q_value" for FDR-corrected significance (recommended)
   - Use "min_p_value" for raw p-values
 - `--p_value_threshold`: Significance threshold [default: 0.05]
-- `--test-type`: Filter for specific statistical test
-  - Options: "two_sample_unpaired_tTest", "two_sample_paired_tTest", "cmh", "lmm", etc.
-- `--group-analyzed`: Filter for specific group name
-- `--prefix`: Prefix for output filenames [default: "ancestral_dnds"]
-- `--cpus`: Number of parallel processes [default: all available CPUs]
+- `--test-type`: Keep only rows of this test, as written in the table's `test_type` column [default: "two_sample_paired_tTest"]
+  - Options: "two_sample_unpaired_tTest", "two_sample_unpaired_MannWhitney", "two_sample_paired_tTest", "two_sample_paired_Wilcoxon" (each also with an `_abs` ending), "single_sample_tTest", "single_sample_Wilcoxon", "CMH", "LMM", "LMM_abs"
+- `--group-analyzed`: Keep only rows of this group (the table's `group_analyzed` column). Used with within-group tests; a table without the column stops the command
+- `--prefix`: Prefix for output filenames [default: "ancestral_dnds"]; the workflow passes the subject ID
+- `--cpus`: Number of genomes worked on at the same time [default: all available CPUs]
+- `--log-level`: Logging level [default: "INFO"]
 
 #### Advanced Usage Examples
 
-**Example 1: Analyze single MAG with strict threshold**
+**Example 1: Analyze a single genome with a strict threshold**
 ```bash
-python dnds_from_timepoints.py \
-    --significant_sites results/significant_sites.tsv \
+alleleflux-dnds-from-timepoints \
+    --significant_sites results/p_value_summary/pre_post-treatment_control/p_value_summary_two_sample_paired_pre_post-treatment_control.tsv \
     --mag_ids MAG_001 \
     --p_value_column q_value \
     --p_value_threshold 0.01 \
-    --ancestral_sample_id baseline \
-    --derived_sample_id followup \
-    --profile_dir profiles/ \
-    --prodigal_fasta genes.fasta \
-    --outdir results/
+    --ancestral_sample_id subj1_pre \
+    --derived_sample_id subj1_post \
+    --ancestral_timepoint pre \
+    --derived_timepoint post \
+    --cache_dir results/allele_freq_cache/ \
+    --prodigal_fasta genes.fna \
+    --outdir results/dnds_strict/subj1 \
+    --prefix subj1
 ```
 
-**Example 2: Filter by test type and group**
+**Example 2: A within-group test, one group's own sites**
 ```bash
-python dnds_from_timepoints.py \
-    --significant_sites results/significant_sites.tsv \
-    --mag_ids MAG_001 MAG_002 \
-    --p_value_column q_value \
-    --p_value_threshold 0.05 \
-    --test-type two_sample_paired_tTest \
-    --group-analyzed treatment_group \
-    --ancestral_sample_id pre_treatment \
-    --derived_sample_id post_treatment \
-    --profile_dir profiles/ \
-    --prodigal_fasta genes.fasta \
-    --outdir results/treatment_analysis/
+alleleflux-dnds-from-timepoints \
+    --significant_sites results/p_value_summary/pre_post-treatment_control/p_value_summary_single_sample_pre_post-treatment_control.tsv \
+    --test-type single_sample_tTest \
+    --group-analyzed treatment \
+    --ancestral_sample_id subj1_pre \
+    --derived_sample_id subj1_post \
+    --ancestral_timepoint pre \
+    --derived_timepoint post \
+    --cache_dir results/allele_freq_cache/ \
+    --prodigal_fasta genes.fna \
+    --outdir results/dnds_analysis/pre_post/treatment/subj1 \
+    --prefix subj1
 ```
 
-**Example 3: Parallel processing of many MAGs**
+**Example 3: A group shared by two comparisons (its sites are united)**
 ```bash
-python dnds_from_timepoints.py \
-    --significant_sites all_mags_significant.tsv \
-    --mag_ids $(cat mag_list.txt) \
-    --ancestral_sample_id T0 \
-    --derived_sample_id T6 \
-    --profile_dir profiles/ \
-    --prodigal_fasta all_genes.fasta \
-    --outdir dnds_results/ \
+alleleflux-dnds-from-timepoints \
+    --significant_sites \
+        results/p_value_summary/pre_post-fat_control/p_value_summary_single_sample_pre_post-fat_control.tsv \
+        results/p_value_summary/pre_post-lean_control/p_value_summary_single_sample_pre_post-lean_control.tsv \
+    --test-type single_sample_tTest \
+    --group-analyzed control \
+    --ancestral_sample_id subj7_pre \
+    --derived_sample_id subj7_post \
+    --ancestral_timepoint pre \
+    --derived_timepoint post \
+    --cache_dir results/allele_freq_cache/ \
+    --prodigal_fasta genes.fna \
+    --outdir results/dnds_analysis/pre_post/control/subj7 \
+    --prefix subj7 \
     --cpus 16
 ```
 
 ### 5.3 Output Files
 
-For each MAG analyzed, the script creates a subdirectory and generates multiple output files with NG86-specific naming patterns.
+The job writes one status table into `--outdir` and one sub-folder per genome. In the file names below, `{prefix}` inside a genome's folder is `{--prefix}_{mag_id}_{test type}_{p-value column}`, for example `subj1_MAG_001_single_sample_tTest_q_value`. All tables are plain TSV (not gzipped).
+
+```text
+{outdir}/
+├── {--prefix}_genome_status.tsv
+├── no_eligible_mags                 # empty marker; only when no genome had a significant site
+└── {mag_id}/
+    ├── {prefix}_ancestral_orfs.ffn
+    ├── {prefix}_codon_events_ng86.tsv
+    ├── {prefix}_gene_summary_ng86.tsv
+    ├── {prefix}_mag_summary_ng86.tsv
+    └── {prefix}_global_dnds_ng86_summary.tsv
+```
+
+A genome that was examined but has no changed codon has only the ancestral-sequence file; the four tables are written only when at least one codon changed. A genome whose sample is not in the cache has no folder.
+
+#### Genome Status File
+
+**Filename:** `{--prefix}_genome_status.tsv`
+
+**Content:** One row per genome with at least one significant site for the job
+
+**Columns:**
+- `mag_id`: Genome
+- `n_significant_sites`: Significant sites of the job in this genome
+- `status`: `analysed` (both samples are in the genome's cache and the sites were examined) or `sample_not_in_cache` (the earlier or the later sample did not pass QC for this genome)
+- `n_codon_events`: Codons whose majority base changed (0 = examined, nothing changed)
+
+**Example:**
+```text
+mag_id	n_significant_sites	status	n_codon_events
+MAG_001	89	sample_not_in_cache	0
+MAG_002	157	analysed	0
+MAG_003	256	analysed	17
+```
+
+**Use cases:**
+- Tell "examined, nothing changed" apart from "could not be examined": without this table both look like a missing result
 
 #### Codon Events File (NG86)
 
 **Filename:** `{prefix}_codon_events_ng86.tsv`
 
-**Content:** Codon-level substitution events with NG86 path-averaged fractional counts
+**Content:** One row per changed codon, with NG86 path-averaged fractional counts
 
 **Columns:**
-- Position information: `mag_id`, `contig`, `position` (comma-separated if k>1), `gene_id`, `pos_in_gene`, `codon_start_index`, `position_in_codon` (comma-separated), `strand`
-- Alleles: `major_allele_ancestral`, `major_allele_derived` (comma-separated if k>1)
-- Codons and amino acids: `codon_before`, `codon_after`, `aa_before`, `aa_after`
-- NG86 metrics: `k` (number of positions changed), `frac_S` (fractional synonymous count), `frac_N` (fractional non-synonymous count)
-- Potential sites: `potential_S_sites_codon`, `potential_N_sites_codon`
+- Position information: `mag_id`, `contig`, `contig_position` (comma-separated if k>1), `gene_id`, `gene_position` (comma-separated if k>1), `codon_start_index`, `codon_position` (0, 1 or 2; comma-separated if k>1), `strand`
+- Alleles: `ancestral_allele`, `derived_allele` (comma-separated if k>1)
+- Codons and amino acids: `ancestral_codon`, `derived_codon`, `ancestral_aa`, `derived_aa`, `mutation_type` (`S` when the amino acid is unchanged, `NS` otherwise)
+- NG86 metrics: `k` (number of positions changed), `frac_S` (fractional synonymous count), `frac_NS` (fractional non-synonymous count), `num_valid_paths`
+- Potential sites of the codon: `potential_S_codon`, `potential_NS_codon`
+- Potential sites of the whole gene: `potential_S_sites_gene`, `potential_NS_sites_gene`
+- Validity: `is_valid` (False when every path hits a stop codon; such codons are left out of all sums)
 
-**Example:**
+**Example (selected columns):**
 ```text
-mag_id	contig	position	gene_id	codon_before	codon_after	aa_before	aa_after	k	frac_S	frac_N	potential_S_sites_codon	potential_N_sites_codon
-MAG_001	contig_1	1020	gene_12345	GTA	ATA	V	I	1	0.0	1.0	0.67	2.33
-MAG_001	contig_1	1021,1023	gene_12345	GTA	ACA	V	T	2	0.5	1.5	0.67	2.33
-MAG_001	contig_2	5500,5501,5502	gene_67890	ATG	TTC	M	F	3	0.83	2.17	0.00	3.00
+contig_position	gene_id	codon_position	ancestral_allele	derived_allele	ancestral_codon	derived_codon	ancestral_aa	derived_aa	mutation_type	k	frac_S	frac_NS	num_valid_paths	potential_S_codon	potential_NS_codon
+1745	gene_12345	2	G	A	CAG	CAA	Q	Q	S	1	1.0	0.0	1	0.33	2.67
+59774	gene_12399	1	G	T	TCT	TAT	S	Y	NS	1	0.0	1.0	1	1.0	2.0
+11973,11975	gene_67890	0,2	G,G	T,C	GCG	TCC	A	S	NS	2	1.0	1.0	2	1.0	2.0
 ```
 
 **Use cases:**
@@ -1060,125 +1076,95 @@ MAG_001	contig_2	5500,5501,5502	gene_67890	ATG	TTC	M	F	3	0.83	2.17	0.00	3.00
 - Understand fractional S/NS counts
 - Map mutations to protein structure
 
-**Key difference from previous version:** Reports codon-level events with fractional counts instead of per-site integer counts.
-
 #### Gene Summary File (NG86)
 
 **Filename:** `{prefix}_gene_summary_ng86.tsv`
 
-**Content:** Per-gene dN/dS ratios calculated from fractional counts
+**Content:** One row per gene with a changed codon; ratios from fractional counts over the whole gene's potential sites
 
 **Columns:**
 - `mag_id`: MAG identifier
 - `gene_id`: Gene identifier
-- `s_count`: Sum of fractional synonymous counts (`Σ frac_S`)
-- `ns_count`: Sum of fractional non-synonymous counts (`Σ frac_N`)
-- `potential_S_sites`: Total potential synonymous sites
-- `potential_N_sites`: Total potential non-synonymous sites
-- `dN`: Non-synonymous substitution rate
-- `dS`: Synonymous substitution rate
-- `dN_dS_ratio`: Gene-level dN/dS ratio
+- `total_frac_s`: Sum of fractional synonymous counts (`Σ frac_S`)
+- `total_frac_ns`: Sum of fractional non-synonymous counts (`Σ frac_NS`)
+- `num_codon_events`: Changed codons in the gene
+- `potential_S_sites_gene`: Potential synonymous sites of the whole gene
+- `potential_NS_sites_gene`: Potential non-synonymous sites of the whole gene
+- `dN`: `total_frac_ns / potential_NS_sites_gene`
+- `dS`: `total_frac_s / potential_S_sites_gene`
+- `dN_dS_ratio`: Gene-level dN/dS ratio (empty when `dS` is 0)
 
 **Example:**
 ```text
-mag_id	gene_id	s_count	ns_count	potential_S_sites	potential_N_sites	dN	dS	dN_dS_ratio
-MAG_001	gene_12345	5.5	2.3	45.67	123.33	0.0186	0.1204	0.1546
-MAG_001	gene_67890	0.83	8.17	23.00	89.00	0.0918	0.0361	2.5432
+mag_id	gene_id	total_frac_s	total_frac_ns	num_codon_events	potential_S_sites_gene	potential_NS_sites_gene	dN	dS	dN_dS_ratio
+MAG_001	gene_12345	1.0	0.0	1	348.0	975.0	0.0	0.00287	0.0
+MAG_001	gene_67890	0.0	1.0	1	227.67	621.33	0.00161	0.0
 ```
 
-**Note:** `s_count` and `ns_count` may now be non-integer values due to path averaging.
+**Note:** `total_frac_s` and `total_frac_ns` may be non-integer values due to path averaging. With one or two codon events per gene, which is common, the ratio is 0, empty or very large.
 
 **Use cases:**
-- Identify genes under positive selection (dN/dS > 1)
-- Identify highly constrained genes (dN/dS << 1)
-- Compare selection patterns across genes
+- Count, across subjects, the genes that keep changing
+- Compare selection patterns across genes that have enough events
 
 #### MAG Summary File (NG86)
 
 **Filename:** `{prefix}_mag_summary_ng86.tsv`
 
-**Content:** Aggregate statistics at the MAG level with fractional counts
+**Content:** One row: the genome's **whole-gene** ratio. Observed counts are summed over all changed codons; potential sites are summed over every codon of the genes that have a changed codon
 
 **Columns:**
 - `mag_id`: MAG identifier
-- `total_s_count`: Sum of fractional synonymous counts across all genes
-- `total_ns_count`: Sum of fractional non-synonymous counts across all genes
-- `potential_S_sites`: Sum of potential S sites across all genes
-- `potential_N_sites`: Sum of potential N sites across all genes
+- `total_frac_ns`: Sum of fractional non-synonymous counts across all genes
+- `total_frac_s`: Sum of fractional synonymous counts across all genes
+- `num_genes`: Genes with a changed codon
+- `potential_NS_sites`: Sum of potential non-synonymous sites across those genes
+- `potential_S_sites`: Sum of potential synonymous sites across those genes
 - `dN`: Overall non-synonymous rate
 - `dS`: Overall synonymous rate
 - `dN_dS_ratio`: MAG-level dN/dS ratio
 
 **Example:**
 ```text
-mag_id	total_s_count	total_ns_count	potential_S_sites	potential_N_sites	dN	dS	dN_dS_ratio
-MAG_001	45.67	67.83	1234.50	3890.67	0.0174	0.0370	0.4705
+mag_id	total_frac_ns	total_frac_s	num_genes	potential_NS_sites	potential_S_sites	dN	dS	dN_dS_ratio
+MAG_001	5.0	12.0	12	14346.67	4781.33	0.000349	0.00251	0.1389
 ```
 
 **Use cases:**
-- Compare evolutionary patterns across different MAGs
-- Identify MAGs experiencing strong selection
-- Aggregate-level interpretation of selection
+- The per-subject, per-genome ratio that the roll-up's `dnds_mouse_genome_*.tsv` and `dnds_genome_*.tsv` report
 
 #### Global dN/dS Summary File (NG86)
 
 **Filename:** `{prefix}_global_dnds_ng86_summary.tsv`
 
-**Content:** Single global dN/dS calculation with k-value distribution statistics
+**Content:** The genome's **global** ratio: the same observed counts as the MAG summary, divided by the potential sites of the changed codons only (each codon once), with the k-value distribution
 
 **Format:**
 ```text
 Metric	Value
-Total Potential Non-Synonymous Sites (n)	125.67
-Total Potential Synonymous Sites (s)	34.33
-Observed Non-Synonymous Substitutions (fractional sum)	15.83
-Observed Synonymous Substitutions (fractional sum)	8.17
-pN (NS / n)	0.1260
-pS (S / s)	0.2380
-Global dN/dS (pN/pS)	0.5294
-Number of codon events (k=1)	8
-Number of codon events (k=2)	3
-Number of codon events (k=3)	1
-Total codon events	12
+Total Unique Codons Analyzed	17.0
+Codons with k=1 (single change)	17.0
+Codons with k=2 (two changes)	0.0
+Codons with k=3 (three changes)	0.0
+Invalid Codons (all paths hit stops)	0.0
+Total Potential Non-Synonymous Sites (ns)	37.0
+Total Potential Synonymous Sites (s)	14.0
+Observed Non-Synonymous Substitutions (NS)	5.0
+Observed Synonymous Substitutions (S)	12.0
+pNS (NS / ns)	0.1351
+pS (S / s)	0.8571
+Global dN/dS (pNS/pS)	0.1577
 ```
 
-**Important:** 
-- Fractional counts properly reflect NG86 path averaging
-- K-value distribution shows breakdown of single vs. multi-position changes
-- Proper codon-level deduplication applied
+**Important:**
+- This example and the MAG summary example above describe the same subject and genome: 5 non-synonymous and 12 synonymous events give 0.139 over the whole genes and 0.158 over the changed codons. The two ratios differ only in the yardstick
+- `pNS` and `pS` here are not proportions and can exceed 1, because the yardstick is the changed codons only
+- Fractional counts reflect NG86 path averaging; each codon is counted once
 
 **Use cases:**
-- Overall assessment of selection at significant sites
+- A ratio that does not depend on the length of the genes hit
 - Understanding the distribution of k-values (single vs. multi-position changes)
-- Comparison with per-gene ratios
-- Publication-quality summary statistic
-
-#### Codon-Specific Potential Sites File (NG86)
-
-**Filename:** `{prefix}_codon_specific_sites_ng86.tsv`
-
-**Content:** Detailed table showing potential S/N sites for each codon with a substitution
-
-**Columns:**
-- Position info: `mag_id`, `contig`, `position`, `gene_id`, `pos_in_gene`, `codon_start_index`, `position_in_codon`, `strand`
-- Alleles and codons: `major_allele_ancestral`, `major_allele_derived`, `codon_before`, `codon_after`
-- Translation: `aa_before`, `aa_after`
-- NG86 metrics: `k`, `frac_S`, `frac_N`
-- Codon potential: `potential_S_sites_codon`, `potential_N_sites_codon`
-
-**Example:**
-```text
-contig	position	gene_id	codon_before	codon_after	k	frac_S	frac_N	potential_S_sites_codon	potential_N_sites_codon
-contig_1	1020	gene_12345	GTA	ATA	1	0.0	1.0	0.67	2.33
-contig_1	1021,1023	gene_12345	GTA	ACA	2	0.5	1.5	0.67	2.33
-contig_2	5500,5501,5502	gene_67890	ATG	TTC	3	0.83	2.17	0.00	3.00
-```
-
-**Use cases:**
-- Verify codon-level calculations
-- Understand path averaging for multi-position changes
-- Debug global dN/dS calculations
-- Validate NG86 implementation
+- The roll-up's `dnds_mouse_genome_global_*.tsv` is built from this file
 
 #### Reconstructed Ancestral Sequences File
 
@@ -1186,13 +1172,13 @@ contig_2	5500,5501,5502	gene_67890	ATG	TTC	3	0.83	2.17	0.00	3.00
 
 **Format:** FASTA
 
-**Content:** Reconstructed ancestral sequences for all analyzed genes
+**Content:** The genes with significant sites, rebuilt from the earlier sample's majority bases. Record names are the gene names with an `ancestral_` prefix; the rest of the Prodigal header is kept
 
 **Example:**
 ```text
->ancestral_gene_12345 # 1000 # 1500 # 1 # 00 # ATG # TAA
+>ancestral_gene_12345 # 1000 # 1500 # 1 # ID=1_1;partial=00;start_type=ATG;rbs_motif=AGGAG;rbs_spacer=5-10bp;gc_cont=0.512
 ATGAAACGTAAAGCTTAGGCATTACCGGTAAGTCATAA
->ancestral_gene_67890 # 2000 # 2400 # -1 # 00 # ATG # TAG
+>ancestral_gene_67890 # 2000 # 2400 # -1 # ID=1_2;partial=00;start_type=ATG;rbs_motif=None;rbs_spacer=None;gc_cont=0.498
 ATGGCATTATCCGGTAAGTTAACGGTAAG
 ```
 
@@ -1200,6 +1186,10 @@ ATGGCATTATCCGGTAAGTTAACGGTAAG
 - Further downstream analysis (e.g., protein modeling)
 - Validation of reconstruction accuracy
 - Input for other evolutionary analysis tools
+
+#### Cell Tables (from `alleleflux-dnds-rollup`)
+
+In the workflow a second command, `alleleflux-dnds-rollup`, gathers all subjects of a cell (a scope and a group) into four tables next to the subject folders: `dnds_mouse_genome_*.tsv`, `dnds_mouse_gene_*.tsv`, `dnds_genome_*.tsv` and `dnds_mouse_genome_global_*.tsv`. Their columns are listed in the [Output Files Reference](../reference/outputs.md#cell-tables-roll-up).
 
 ### 5.4 Interpreting Results
 
@@ -1236,7 +1226,7 @@ Fractional S/NS counts arise from NG86 path averaging when k > 1 (multiple posit
 
 **Example interpretation:**
 
-If a codon event shows `frac_S = 1.5` and `frac_N = 0.5`:
+If a codon event shows `frac_S = 1.5` and `frac_NS = 0.5`:
 - This is a k=2 change (two positions)
 - Pathway 1: 2 synonymous, 0 non-synonymous
 - Pathway 2: 1 synonymous, 1 non-synonymous
@@ -1340,96 +1330,84 @@ If a codon event shows `frac_S = 1.5` and `frac_N = 0.5`:
 
 ### 5.5 Common Use Cases
 
-#### Use Case 1: Detecting Genes Under Selection
+The examples read the cell tables written by `alleleflux-dnds-rollup` (one set per scope and group). Keep cells separate: a different group or timepoint pair is a different table.
 
-**Goal:** Identify genes experiencing adaptive evolution
+#### Use Case 1: Genes That Keep Changing
+
+**Goal:** Find genes with protein-changing events in many subjects of a cell
 
 **Approach:**
-1. Run analysis with appropriate significance threshold (e.g., q_value ≤ 0.05)
-2. Examine `{prefix}_gene_summary.tsv`
-3. Filter for genes with dN_dS_ratio > 1.5 and sufficient substitutions
-4. Investigate biological function using gene annotations
+1. Read the cell's `dnds_mouse_gene_*.tsv`
+2. Count, per gene, the subjects and replicates with a changed codon and sum the fractional counts
+3. Investigate biological function using gene annotations
 
 **Example R code for post-processing:**
 ```r
 library(tidyverse)
 
-# Load gene summary
-gene_stats <- read_tsv("experiment1_MAG_001_gene_summary.tsv")
+# One cell's gene table: subject x genome x gene (names read as text)
+genes <- read_tsv(
+  "dnds_analysis/pre_post/treatment/dnds_mouse_gene_pre_post_treatment.tsv",
+  col_types = cols(subjectID = "c", replicate = "c", mag_id = "c", gene_id = "c")
+)
 
-# Filter for positive selection
-adaptive_genes <- gene_stats %>%
-  filter(dN_dS_ratio > 1.5,
-         (s_count + ns_count) >= 10)  # Minimum 10 substitutions
-
-# Order by dN/dS ratio
-adaptive_genes %>%
-  arrange(desc(dN_dS_ratio)) %>%
+# Per gene: how many subjects and replicates, and the summed counts
+genes %>%
+  group_by(mag_id, gene_id) %>%
+  summarize(n_subjects = n_distinct(subjectID),
+            n_replicates = n_distinct(replicate),
+            total_ns = sum(total_frac_ns),
+            total_s = sum(total_frac_s),
+            .groups = "drop") %>%
+  arrange(desc(n_subjects)) %>%
   print(n = 20)
 ```
 
-#### Use Case 2: Comparing Selection Patterns Across MAGs
+A single gene's `dN_dS_ratio` rests on very few events (often one), so counts across subjects are the safer reading.
 
-**Goal:** Compare evolutionary pressures on orthologous genes across different MAGs
+#### Use Case 2: Comparing Genomes Within a Cell
+
+**Goal:** Compare the per-subject ratios of different genomes in one group and timepoint pair
 
 **Approach:**
-1. Run analysis for multiple MAGs
-2. Merge gene summaries using orthology information
-3. Compare dN/dS ratios for the same gene across MAGs
+1. Read the cell's `dnds_genome_*.tsv` (one row per genome)
+2. Keep genomes where enough subjects have a defined ratio
+3. Compare `median_dN_dS` across genomes
 
 **Example:**
-```bash
-# Run for all MAGs
-python dnds_from_timepoints.py \
-    --mag_ids MAG_001 MAG_002 MAG_003 \
-    --significant_sites all_sites.tsv \
-    --ancestral_sample_id T0 \
-    --derived_sample_id T6 \
-    --profile_dir profiles/ \
-    --prodigal_fasta genes.fasta \
-    --outdir comparative_analysis/
-
-# Combine results in R
+```r
 library(tidyverse)
-gene_files <- list.files("comparative_analysis/", 
-                         pattern = "_gene_summary.tsv$", 
-                         recursive = TRUE, 
-                         full.names = TRUE)
-all_genes <- map_df(gene_files, read_tsv)
 
-# Compare across MAGs
-all_genes %>%
-  group_by(gene_id) %>%
-  summarize(mean_dnds = mean(dN_dS_ratio, na.rm = TRUE),
-            sd_dnds = sd(dN_dS_ratio, na.rm = TRUE),
-            n_mags = n())
+genomes <- read_tsv(
+  "dnds_analysis/pre_post/treatment/dnds_genome_pre_post_treatment.tsv",
+  col_types = cols(mag_id = "c")
+)
+
+genomes %>%
+  filter(n_mice_ratio_defined >= 5) %>%   # subjects with at least one synonymous change
+  select(mag_id, n_mice_examined, n_mice_with_changes,
+         n_mice_ratio_defined, median_dN_dS, min_dN_dS, max_dN_dS) %>%
+  arrange(median_dN_dS)
 ```
 
-#### Use Case 3: Identifying Adaptive Evolution in Specific Lineages
+The median leans low: a subject with non-synonymous but no synonymous change has no ratio and drops out, while a subject with synonymous but no non-synonymous change stays in at 0. Compare `n_mice_with_changes` with `n_mice_ratio_defined`.
+
+#### Use Case 3: Several Timepoint Pairs
 
 **Goal:** Track selection patterns over multiple timepoints
 
 **Approach:**
-1. Run pairwise comparisons between consecutive timepoints
-2. Track how dN/dS changes over time for specific genes
-3. Identify when positive selection begins or ends
+1. List each pair in the config's `timepoints_combinations` (for example T0→T1, T1→T2, T2→T3)
+2. The workflow makes one cell per pair and group; read each cell's tables separately
+3. Compare a genome's or gene's numbers across the pairs
 
 **Example:**
 ```bash
-# T0 vs T1
-python dnds_from_timepoints.py \
-    --ancestral_sample_id T0 --derived_sample_id T1 \
-    --prefix T0_T1 --outdir results/
+ls dnds_analysis/
+# T0_T1/  T1_T2/  T2_T3/          (within-group test: one folder per timepoint pair)
 
-# T1 vs T2
-python dnds_from_timepoints.py \
-    --ancestral_sample_id T1 --derived_sample_id T2 \
-    --prefix T1_T2 --outdir results/
-
-# T2 vs T3
-python dnds_from_timepoints.py \
-    --ancestral_sample_id T2 --derived_sample_id T3 \
-    --prefix T2_T3 --outdir results/
+head dnds_analysis/T0_T1/treatment/dnds_genome_T0_T1_treatment.tsv
+head dnds_analysis/T1_T2/treatment/dnds_genome_T1_T2_treatment.tsv
 ```
 
 ### 5.6 Potential Pitfalls and Limitations
@@ -1548,57 +1526,67 @@ python dnds_from_timepoints.py \
 
 ### Workflow Position
 
-The dN/dS analysis script is designed to run **after** the core AlleleFlux statistical analysis:
+The dN/dS analysis runs **after** the core AlleleFlux statistical analysis:
 
 ```
 AlleleFlux Workflow:
-1. Quality control and MAG profiling
-2. Statistical significance testing
-3. p_value_summary.py ← Generates input for dN/dS
-4. dnds_from_timepoints.py ← This script
-5. Interpretation and visualization
+1. MAG profiling and quality control
+2. Allele-frequency cache
+3. Statistical significance testing
+4. p_value_summary.py ← Generates the significant sites
+5. dnds_from_timepoints.py ← This script, one job per subject of a cell
+6. dnds_rollup.py ← One job per cell: four tables
+7. Interpretation and visualization
 ```
 
 ### Required Upstream Steps
 
 Before running dN/dS analysis, ensure these steps are complete:
 
-1. **Quality Control:** [`quality_control.py`](../../../alleleflux/scripts/preprocessing/quality_control.py)
-2. **MAG Profiling:** [`profile_mags.py`](../../../alleleflux/scripts/analysis/profile_mags.py)
-3. **Statistical Testing:** Various test scripts (e.g., [`two_sample_paired.py`](../../../alleleflux/scripts/statistics/two_sample_paired.py))
-4. **P-value Summary:** [`p_value_summary.py`](../../../alleleflux/scripts/summary/p_value_summary.py)
+1. **MAG Profiling:** [`profile_mags.py`](../../../alleleflux/scripts/analysis/profile_mags.py)
+2. **Quality Control:** [`quality_control.py`](../../../alleleflux/scripts/preprocessing/quality_control.py)
+3. **Allele-Frequency Cache:** `alleleflux-cache-allele-freq` for the two timepoints
+4. **Statistical Testing:** Various test scripts (e.g., [`two_sample_paired.py`](../../../alleleflux/scripts/statistics/two_sample_paired.py))
+5. **P-value Summary:** [`p_value_summary.py`](../../../alleleflux/scripts/summary/p_value_summary.py)
 
-### Typical Workflow Integration
+### Cells
 
-**Example Snakemake rule integration:**
+The workflow splits dN/dS into **cells**: a scope plus one group. The scope follows the test chosen in `dnds.dn_ds_test_type`:
 
-```python
-rule dnds_analysis:
-    input:
-        significant_sites="results/p_value_summary_results.tsv",
-        profile_dir="results/profiles/",
-        prodigal_fasta="annotations/genes.fasta"
-    output:
-        "results/dnds/{mag_id}/{prefix}_all_substitutions.tsv",
-        "results/dnds/{mag_id}/{prefix}_gene_summary.tsv",
-        "results/dnds/{mag_id}/{prefix}_global_dnds_summary.tsv"
-    params:
-        mag_ids=config["mag_ids"],
-        ancestral=config["ancestral_sample"],
-        derived=config["derived_sample"]
-    shell:
-        """
-        python dnds_from_timepoints.py \
-            --significant_sites {input.significant_sites} \
-            --mag_ids {params.mag_ids} \
-            --ancestral_sample_id {params.ancestral} \
-            --derived_sample_id {params.derived} \
-            --profile_dir {input.profile_dir} \
-            --prodigal_fasta {input.prodigal_fasta} \
-            --outdir results/dnds/ \
-            --cpus {threads}
-        """
+| Kind of test | Scope | Folder of a cell |
+|--------------|-------|------------------|
+| Within-group (`single_sample_*`, `lmm_across_time`, `cmh_across_time`) | the timepoint pair | `dnds_analysis/{earlier}_{later}/{group}/` |
+| Between-group (`two_sample_*`, `lmm`, `cmh`) | the comparison | `dnds_analysis/{earlier}_{later}-{groupA}_{groupB}/{group}/` |
+
+With a within-group test, the job is given `--group-analyzed {group}` and every results table of the timepoint pair that lists the group, so a group shared by several comparisons is analysed once at the union of its sites. A cell exists when at least one genome is eligible for the test in that group and at least one subject of the group is sampled at both timepoints.
+
+### The Two Rules
+
+Both rules live in `rules/dnds_analysis.smk`.
+
+**`dnds_from_timepoints`** (one job per subject of a cell) runs:
+
+```bash
+alleleflux-dnds-from-timepoints \
+    --significant_sites {the cell's results table(s)} \
+    --p_value_column {dnds.p_value_column} \
+    --p_value_threshold {statistics.p_value_threshold} \
+    --test-type {the test's word in the results table} \
+    [--group-analyzed {group}] \
+    --ancestral_sample_id {subject's earlier sample} \
+    --derived_sample_id {subject's later sample} \
+    --cache_dir {run}/allele_freq_cache \
+    --ancestral_timepoint {earlier} \
+    --derived_timepoint {later} \
+    --prodigal_fasta {input.prodigal_path} \
+    --outdir {run}/dnds_analysis/{scope}/{group}/{subject} \
+    --prefix {subject} \
+    --cpus {threads}
 ```
+
+**`dnds_rollup`** (one job per cell, after all of its subjects) runs `alleleflux-dnds-rollup` on the cell's folder and writes the four cell tables. When `analysis.use_strain_turnover` is on, the strain-turnover tables are an input of this rule, so they are made first, and each per-subject row gets the subject's strain-background word.
+
+Resources for both rules can be set under `resources_override` in the config (`dnds_from_timepoints`, `dnds_rollup`).
 
 ---
 
@@ -1610,38 +1598,32 @@ rule dnds_analysis:
 - Pre-computation of codon cache: O(1) - done once at startup
 - Per-gene potential sites: O(L) where L = gene length
 - Substitution analysis: O(S) where S = number of significant sites
-- Overall: Linear in the number of sites and genes
+- Reading the two samples: grows with the size of the genome's cache files, which hold every sample of a timepoint
 
 **Memory usage:**
-- Profile data for two timepoints per MAG
-- Reconstructed sequences for all genes
-- Typically requires 1-4 GB RAM for most datasets
+- The whole Prodigal gene file, loaded once per job
+- Per genome being worked on: the subject's two samples and the reconstructed sequences of the genes with significant sites
 
 ### Parallelization Strategy
 
-The script uses **multiprocessing at the MAG level:**
+The workflow runs **one job per subject**. Inside a job, the script uses **multiprocessing at the genome level:**
 
 ```python
-# Each MAG is processed independently
-with mp.Pool(processes=num_cpus) as pool:
-    pool.map(process_mag, mag_ids)
+# Each genome is processed independently; the gene file and the site lists
+# are handed to each worker once, when it starts
+with mp.Pool(processes=num_cpus, initializer=_init_worker, initargs=(...)) as pool:
+    statuses = list(pool.imap_unordered(_process_mag_in_worker, mag_ids))
 ```
 
-**Benefits:**
-- Near-linear speedup with number of CPUs
-- No communication overhead between processes
-- Scales well to large numbers of MAGs
-
 **Recommendations:**
-- Use `--cpus` equal to the number of MAGs (up to available cores)
-- For very large datasets, process MAGs in batches
+- `--cpus` above the number of genomes with significant sites brings nothing (the script caps it there)
+- Each worker holds one genome's data, so memory grows with `--cpus`
 
 ### Optimization Tips
 
-1. **Pre-filter significant sites:** More stringent thresholds reduce computation time
-2. **Use compressed profiles:** Gzipped TSV files save disk I/O
-3. **Process similar MAGs together:** Similar coverage patterns benefit from caching
-4. **Monitor memory:** Large genomes may require more RAM per process
+1. **Pre-filter significant sites:** More stringent thresholds reduce the number of genomes and genes to work on
+2. **Restrict genomes:** `--mag_ids` limits a hand-run job to the genomes of interest
+3. **Monitor memory:** Large gene files and large cache files need more RAM per job
 
 ---
 
@@ -1649,27 +1631,41 @@ with mp.Pool(processes=num_cpus) as pool:
 
 ### Common Errors and Solutions
 
-#### Error: "Required columns not found in significant_sites file"
+#### Error: "Column(s) [...] not found in the results table"
 
-**Cause:** Input file from p_value_summary.py is missing expected columns
+**Cause:** A results table from p_value_summary.py lacks a column the job needs
 
 **Solution:**
-- Verify the input file contains: `mag_id`, `contig`, `position`, `gene_id`, and your chosen p-value column
+- Verify the table contains: `mag_id`, `contig`, `position`, `gene_id`, your chosen p-value column, `test_type`, and `group_analyzed` when `--group-analyzed` is given
 - Check that p_value_summary.py ran successfully
 - Ensure you're specifying the correct `--p_value_column`
 
-#### Error: "Profile file(s) for MAG not found"
+#### Output: only a status table and a `no_eligible_mags` marker
 
-**Cause:** Missing or incorrectly named profile files
+**Cause:** No genome has a significant site for this job (test, group and threshold)
 
 **Solution:**
-- Verify profile directory structure: `{profile_dir}/{sample_id}/{sample_id}_{mag_id}_profiled.tsv.gz`
-- Check that sample IDs match exactly (case-sensitive)
-- Ensure profile_mags.py completed successfully for both samples
+- This is a valid result, not an error
+- Check `--test-type` and `--group-analyzed` against the words used in the table's `test_type` and `group_analyzed` columns
+
+#### Status: `sample_not_in_cache`
+
+**Cause:** The earlier or the later sample has no rows in the genome's allele-frequency cache: it did not pass QC for that genome
+
+**Solution:**
+- Nothing to fix; the genome cannot be examined for this subject
+- Check that sample IDs and timepoint labels match the sample sheet exactly (case-sensitive) if every genome shows this status
+
+#### Status: `analysed` with 0 codon events
+
+**Cause:** The sites were examined and the subject's majority base did not change at any of them
+
+**Solution:**
+- This is a valid result: sites significant for a group as a whole do not flip the majority in every subject
 
 #### Warning: "Reference base mismatch"
 
-**Cause:** Discrepancy between Prodigal reference and profile reference
+**Cause:** The reference base stored in the allele-frequency cache differs from the base in the Prodigal gene sequence at that position
 
 **Possible reasons:**
 - Different reference assemblies used
@@ -1677,26 +1673,25 @@ with mp.Pool(processes=num_cpus) as pool:
 - Data processing errors
 
 **Solution:**
-- Usually safe to ignore if infrequent (script uses Prodigal base)
-- If frequent, verify that profiles and Prodigal annotations are from the same assembly
+- The script goes on and uses the cache's reference base as the tie-breaker
+- If frequent, verify that the cache and the Prodigal annotations come from the same assembly
 - Check for strand annotation errors
 
-#### Output: Many genes with dN/dS = NaN
+#### Output: Many genes with an empty dN/dS
 
-**Cause:** No synonymous substitutions observed (pS = 0)
+**Cause:** No synonymous substitutions observed (dS = 0)
 
 **Solutions:**
-- This is expected for genes with very few substitutions
-- Use more relaxed significance thresholds to include more sites
-- Combine data across multiple timepoint comparisons
-- Focus interpretation on genes with sufficient substitutions
+- This is expected for genes with very few substitutions (one codon event per gene is common)
+- Read counts across subjects (the roll-up's `dnds_mouse_gene_*.tsv`) rather than single ratios
+- Focus interpretation on genes and genomes with sufficient substitutions
 
 #### Performance: Script runs slowly
 
 **Solutions:**
-- Reduce number of significant sites using stricter thresholds
-- Increase `--cpus` parameter
-- Process MAGs in smaller batches
+- Most of the time goes into reading the subject's two samples out of each genome's cache files, which hold every sample of a timepoint
+- Increase `--cpus` (genomes are worked on side by side, up to the number of genomes with significant sites)
+- Reduce the number of genomes with significant sites using stricter thresholds, or `--mag_ids`
 - Ensure adequate RAM is available (avoid swapping)
 
 ### Validation Steps
@@ -1714,8 +1709,9 @@ with mp.Pool(processes=num_cpus) as pool:
    - Gene and MAG summaries have reasonable values
 
 3. **Sanity checks:**
-   - Total substitutions = S_count + NS_count
-   - Potential S + Potential N ≈ 3 × number of codons
+   - Per codon event: `frac_S + frac_NS = k`, and `potential_S_codon + potential_NS_codon = 3`
+   - The MAG summary's `total_frac_s` and `total_frac_ns` equal the global summary's observed counts
+   - Per gene: `potential_S_sites_gene + potential_NS_sites_gene` = gene length in bases
    - dN/dS values are within reasonable range (0.01 - 10)
 
 4. **Spot check specific genes:**
@@ -1756,37 +1752,33 @@ with mp.Pool(processes=num_cpus) as pool:
 
 ### Complete Step-by-Step Example
 
-Here's a complete workflow from raw data to dN/dS results:
+Here's a complete workflow from the config to dN/dS results:
 
 ```bash
-# Step 1: Run AlleleFlux core workflow (quality control, profiling, statistics)
-snakemake --configfile config.yml --cores 16
+# Step 1: Switch dN/dS on in the config and choose the test
+#   analysis:
+#     use_dnds: true
+#   dnds:
+#     p_value_column: "q_value"
+#     dn_ds_test_type: "single_sample_tTest"   # within-group: one cell per timepoint pair and group
 
-# Step 2: Generate p-value summary
-python alleleflux/scripts/preprocessing/p_value_summary.py \
-    --score_dir results/scores/ \
-    --output results/p_value_summary_results.tsv
+# Step 2: Run the AlleleFlux workflow (profiling, QC, cache, statistics,
+#         p-value summary, dN/dS per subject, roll-up per cell)
+alleleflux run --config config.yml
 
-# Step 3: Run dN/dS analysis for multiple MAGs
-python alleleflux/scripts/evolution/dnds_from_timepoints.py \
-    --significant_sites results/p_value_summary_results.tsv \
-    --mag_ids MAG_001 MAG_002 MAG_003 MAG_004 MAG_005 \
-    --p_value_column q_value \
-    --p_value_threshold 0.05 \
-    --test-type two_sample_paired_tTest \
-    --ancestral_sample_id T0_baseline \
-    --derived_sample_id T6_followup \
-    --profile_dir results/profiles/ \
-    --prodigal_fasta annotations/all_genes.fasta \
-    --outdir results/dnds_analysis/ \
-    --prefix experiment1 \
-    --cpus 8
+# The run's output folder: the config's output.root_dir plus "longitudinal"
+OUT=results/longitudinal
 
-# Step 4: Examine results
-ls -lh results/dnds_analysis/MAG_001/
+# Step 3: Examine one cell
+ls $OUT/dnds_analysis/pre_post/treatment/
+column -t -s $'\t' $OUT/dnds_analysis/pre_post/treatment/dnds_genome_pre_post_treatment.tsv
 
-# Step 5: Summarize across all MAGs (example R script)
-Rscript analyze_dnds_results.R results/dnds_analysis/
+# Step 4: Examine one subject
+cat $OUT/dnds_analysis/pre_post/treatment/subj1/subj1_genome_status.tsv
+ls -lh $OUT/dnds_analysis/pre_post/treatment/subj1/MAG_001/
+
+# Step 5: Summarize the cell (example R script)
+Rscript analyze_dnds_results.R $OUT/dnds_analysis/pre_post/treatment/
 ```
 
 ### Example R Script for Post-Processing
@@ -1795,42 +1787,46 @@ Rscript analyze_dnds_results.R results/dnds_analysis/
 #!/usr/bin/env Rscript
 library(tidyverse)
 
-# Load all gene summaries
-gene_files <- list.files("results/dnds_analysis/", 
-                         pattern = "_gene_summary.tsv$",
-                         recursive = TRUE,
-                         full.names = TRUE)
+# One cell's folder, e.g. results/longitudinal/dnds_analysis/pre_post/treatment/
+cell_dir <- commandArgs(trailingOnly = TRUE)[1]
 
-all_genes <- map_df(gene_files, read_tsv)
+# Per-subject, per-genome rows (whole-gene ratio); names read as text.
+# The folder also holds dnds_mouse_genome_global_*.tsv: leave that one out.
+tables <- list.files(cell_dir, pattern = "^dnds_mouse_genome_", full.names = TRUE)
+whole_gene_table <- tables[!grepl("^dnds_mouse_genome_global_", basename(tables))]
+subject_genome <- read_tsv(
+  whole_gene_table,
+  col_types = cols(subjectID = "c", replicate = "c", mag_id = "c")
+)
 
-# Summary statistics
-cat("=== Overall dN/dS Summary ===\n")
-all_genes %>%
+# How many subject-genome pairs were examined, and with what result
+cat("=== Status ===\n")
+subject_genome %>% count(status) %>% print()
+
+# Summary of the per-subject ratios, per genome
+cat("\n=== Per-genome summary ===\n")
+subject_genome %>%
+  filter(status == "analysed") %>%
+  group_by(mag_id) %>%
   summarize(
-    mean_dnds = mean(dN_dS_ratio, na.rm = TRUE),
+    n_subjects = n(),
+    n_with_changes = sum(n_codon_events > 0),
+    n_ratio_defined = sum(!is.na(dN_dS_ratio)),
     median_dnds = median(dN_dS_ratio, na.rm = TRUE),
-    n_genes = n(),
-    n_positive_selection = sum(dN_dS_ratio > 1.5, na.rm = TRUE)
+    .groups = "drop"
   ) %>%
-  print()
+  print(n = 50)
 
-# Genes under positive selection
-cat("\n=== Top 20 Genes Under Positive Selection ===\n")
-all_genes %>%
-  filter(!is.na(dN_dS_ratio), dN_dS_ratio > 1) %>%
-  arrange(desc(dN_dS_ratio)) %>%
-  select(mag_id, gene_id, dN_dS_ratio, ns_count, s_count) %>%
-  head(20) %>%
-  print()
-
-# Distribution plot
-ggplot(all_genes, aes(x = dN_dS_ratio)) +
+# Distribution plot of the per-subject ratios
+subject_genome %>%
+  filter(!is.na(dN_dS_ratio), dN_dS_ratio > 0) %>%
+  ggplot(aes(x = dN_dS_ratio)) +
   geom_histogram(bins = 50, fill = "steelblue", alpha = 0.7) +
   geom_vline(xintercept = 1, linetype = "dashed", color = "red") +
   scale_x_log10() +
-  labs(title = "Distribution of dN/dS Ratios",
+  labs(title = "Per-subject dN/dS ratios of one cell",
        x = "dN/dS (log scale)",
-       y = "Number of Genes") +
+       y = "Subject-genome pairs") +
   theme_minimal()
 
 ggsave("dnds_distribution.pdf", width = 8, height = 6)
@@ -1842,11 +1838,11 @@ ggsave("dnds_distribution.pdf", width = 8, height = 6)
 
 The [`dnds_from_timepoints.py`](../../../alleleflux/scripts/evolution/dnds_from_timepoints.py) script provides a robust implementation of the Nei-Gojobori method for calculating dN/dS ratios from AlleleFlux results. Key features include:
 
-- **Accurate ancestral reconstruction** from allele frequency data
+- **Ancestral reconstruction** from one subject's earlier sample (majority base per position)
 - **Proper handling of coordinate systems** and strand orientations
 - **Anti-double-counting mechanisms** for global dN/dS calculation
-- **Comprehensive output** at multiple levels (site, gene, MAG, global)
-- **Efficient parallel processing** for multiple MAGs
+- **Comprehensive output** at multiple levels (codon, gene, MAG, global), plus a per-genome status table
+- **Parallel processing** of the genomes of a job; one job per subject in the workflow
 
 The script enables researchers to:
 - Identify genes under positive selection

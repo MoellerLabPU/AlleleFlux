@@ -315,7 +315,7 @@ Key output locations under `{root_dir}/{data_type}/`:
 | **Statistical test results** | `significance_tests/{test}_{timepoints}-{groups}/{mag}_*.tsv.gz` |
 | **Eligibility tables** | `eligibility_table_{timepoints}-{groups}.tsv` |
 | **QC metrics** | `QC/QC_{timepoint}/{mag}_QC.tsv` (one folder per single timepoint) |
-| **dN/dS results** | `dnds/{timepoints}-{groups}/{mag}_gene_summary_ng86.tsv.gz` |
+| **dN/dS results** | `dnds_analysis/{scope}/{group}/dnds_genome_{scope}_{group}.tsv` (one of four tables per scope and group; see [Outputs](outputs.md#dnds-analysis-outputs)) |
 
 :::{seealso}
 [Output Files Reference](outputs.md) for complete column descriptions and file format details.
