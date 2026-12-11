@@ -389,6 +389,28 @@ class TestStrainWord:
         with pytest.raises(FileNotFoundError, match="M1_strain_turnover"):
             add_strain_word(mouse_genome, tmp_path / "strain", TIMEPOINTS)
 
+    def test_a_cell_where_no_genome_had_a_site_gets_the_column_and_no_row(
+        self, tmp_path
+    ):
+        # Every mouse's status table is header-only: no genome had a
+        # significant site in this cell (for instance a short interval where
+        # no site passed the threshold).  The tables come from the real gather
+        # step on purpose: the bug was in the column types IT gives an empty
+        # table (numbers), which the strain step then could not join on.
+        for subject in ("m1", "m2"):
+            _write_mouse(tmp_path / "cell", subject, [])
+        mouse_genome, _, mouse_genome_global = gather_mouse_tables(
+            tmp_path / "cell", ["m1", "m2"], {"m1": "c1", "m2": "c1"}
+        )
+        # No genome to look up, so no strain table is opened: an empty folder.
+        (tmp_path / "strain").mkdir()
+        for table in (mouse_genome, mouse_genome_global):
+            got = add_strain_word(table, tmp_path / "strain", TIMEPOINTS)
+            assert len(got) == 0
+            assert got.columns.tolist() == table.columns.tolist() + [
+                "strain_background"
+            ]
+
 
 class TestReplicates:
     def test_cage_of_each_mouse_from_the_sheet(self, tmp_path):
@@ -465,6 +487,31 @@ class TestCli:
         assert done.returncode == 0, done.stderr
         for path in out.values():
             assert len(pd.read_csv(path, sep="\t")) == 0
+
+    def test_a_cell_where_no_genome_had_a_site_ends_cleanly_with_strain_words_on(
+        self, tmp_path
+    ):
+        # Same empty cell as above, run as the workflow runs it when strain
+        # words are switched on.  It must end cleanly and write the SAME
+        # columns a cell with rows gets, so a reader of many cells can stack
+        # them without a special case for the empty ones.
+        for subject in ("m1", "m2"):
+            _write_mouse(tmp_path / "cell", subject, [])
+        _write_sheet(tmp_path / "sheet.tsv", [(s, "c1", "g") for s in ("m1", "m2")])
+        strain_dir = tmp_path / "strain"
+        strain_dir.mkdir()  # no genome is looked up, so no table is needed
+        done, out = _run_cli(tmp_path, ["m1", "m2"], strain_dir=strain_dir)
+        assert done.returncode == 0, done.stderr
+        expected_columns = {
+            "mouse_genome": MOUSE_GENOME_COLUMNS + ["strain_background"],
+            "mouse_gene": MOUSE_GENE_COLUMNS,
+            "genome": GENOME_COLUMNS + ["mice_with_changes_by_strain_background"],
+            "mouse_genome_global": MOUSE_GENOME_GLOBAL_COLUMNS + ["strain_background"],
+        }
+        for key, columns in expected_columns.items():
+            table = pd.read_csv(out[key], sep="\t")
+            assert len(table) == 0  # header only
+            assert table.columns.tolist() == columns
 
     def test_a_digit_only_subject_or_group_survives_the_roundtrip(self, tmp_path):
         for subject in ("101", "102"):

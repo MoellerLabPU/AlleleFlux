@@ -235,6 +235,42 @@ def read_global_table(path):
     return {column: float(values[label]) for label, column in _GLOBAL_METRICS.items()}
 
 
+def _mouse_and_genome_table(rows, columns):
+    """One row per mouse and genome from ``rows``, with exactly ``columns``.
+
+    Args:
+        rows: list of dicts, one per mouse and genome (may be EMPTY: a cell
+            where no genome had a significant site, so every mouse's status
+            table is header-only).
+        columns: the table's columns, in order; a column no row has is blank.
+
+    Returns:
+        DataFrame sorted by mouse and genome.  Its name columns
+        (``subjectID``, ``replicate``, ``mag_id``, ``status``) are text-typed
+        even when there is no row.
+
+    Why the type is set here: a table built from zero rows has no values to
+    take a type from, and pandas gives every column of it a number type.
+    The strain step then joins on ``mag_id`` and ``subjectID`` against a
+    text-typed lookup, and pandas refuses to join a number column to a text
+    column, so an empty cell stopped the roll-up.  With rows present the
+    name columns are text already and this changes nothing.
+
+    Example: ``rows = []`` and ``columns = ["subjectID", "mag_id", "dN"]``
+    -> a table with those three columns and no row, where ``subjectID`` and
+    ``mag_id`` are text columns.
+    """
+    table = pd.DataFrame(rows).reindex(columns=columns)
+    name_columns = [
+        column
+        for column in ("subjectID", "replicate", "mag_id", "status")
+        if column in columns
+    ]
+    # ``object`` is how pandas stores text here; it never rewrites a value.
+    table[name_columns] = table[name_columns].astype(object)
+    return table.sort_values(["subjectID", "mag_id"]).reset_index(drop=True)
+
+
 def gather_mouse_tables(cell_dir, subjects, replicates):
     """Read every listed mouse's status table and summaries in one cell folder.
 
@@ -308,12 +344,9 @@ def gather_mouse_tables(cell_dir, subjects, replicates):
             genome_rows.append(record)
             global_rows.append(global_record)
 
-    mouse_genome = (
-        pd.DataFrame(genome_rows)
-        .reindex(columns=MOUSE_GENOME_COLUMNS)
-        .sort_values(["subjectID", "mag_id"])
-        .reset_index(drop=True)
-    )
+    # Both per-mouse-and-genome tables go through one builder, so an empty
+    # cell gives them text-typed name columns like any other cell.
+    mouse_genome = _mouse_and_genome_table(genome_rows, MOUSE_GENOME_COLUMNS)
     mouse_gene = (
         pd.concat(gene_rows, ignore_index=True)
         if gene_rows
@@ -322,11 +355,8 @@ def gather_mouse_tables(cell_dir, subjects, replicates):
     mouse_gene = mouse_gene.sort_values(["subjectID", "mag_id", "gene_id"]).reset_index(
         drop=True
     )
-    mouse_genome_global = (
-        pd.DataFrame(global_rows)
-        .reindex(columns=MOUSE_GENOME_GLOBAL_COLUMNS)
-        .sort_values(["subjectID", "mag_id"])
-        .reset_index(drop=True)
+    mouse_genome_global = _mouse_and_genome_table(
+        global_rows, MOUSE_GENOME_GLOBAL_COLUMNS
     )
     return mouse_genome, mouse_gene, mouse_genome_global
 
