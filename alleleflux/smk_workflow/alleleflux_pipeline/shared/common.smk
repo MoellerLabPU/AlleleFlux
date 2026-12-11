@@ -1474,11 +1474,12 @@ def dnds_sentinel(scope, group, subject_id):
 
 
 def dnds_rollup_tables(scope, group):
-    """Paths of the three tables that gather one cell's per-mouse dN/dS results.
+    """Paths of the four tables that gather one cell's per-mouse dN/dS results.
 
     Returns a dict keyed by what one row is: ``mouse_genome`` (one mouse and
     genome), ``mouse_gene`` (one mouse and gene), ``genome`` (one genome, over
-    the cell's mice).
+    the cell's mice), ``mouse_genome_global`` (one mouse and genome, the
+    global dN/dS: the changed codons as yardstick).
 
     Example: ``dnds_rollup_tables("pre_post", "fat")["genome"]`` ->
     ``<run>/dnds_analysis/pre_post/fat/dnds_genome_pre_post_fat.tsv``.
@@ -1491,7 +1492,7 @@ def dnds_rollup_tables(scope, group):
             str(group),
             f"dnds_{key}_{scope}_{group}.tsv",
         )
-        for key in ("mouse_genome", "mouse_gene", "genome")
+        for key in ("mouse_genome", "mouse_gene", "genome", "mouse_genome_global")
     }
 
 def transition_labels(combos) -> str:

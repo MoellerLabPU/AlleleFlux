@@ -361,3 +361,272 @@ class TestDndsCli:
         assert len(events) == 4
         row6 = events[events["contig_position"].astype(int) == 6].iloc[0]
         assert row6["mutation_type"] == "NS" and row6["derived_allele"] == "A"
+
+
+# --- One job = one mouse of one cell: which sites, which genomes, what is said -
+#
+# A dN/dS job reads one results table, or several when its group sits in
+# several comparisons of a timepoint pair, keeps its own group's significant
+# sites (each site once), takes the genome list from them, and writes one
+# status row per genome so "examined, nothing changed" can be told from "this
+# mouse has no sample for this genome".
+
+SITE_COLUMNS = ["mag_id", "contig", "position", "gene_id"]
+MAG_OTHER = "MAG_Y"  # a second genome whose cache does not hold our mouse
+
+
+def _sites_frame(positions, group=None, q=0.01, mag=MAG):
+    """Rows of a per-site results table for ``positions`` of one genome.
+
+    ``group`` adds the ``group_analyzed`` column a within-group test writes.
+    Passing the number 40 (not the text "40") writes a column that pandas
+    reads back as numbers: the digit-only group name trap.
+    """
+    frame = pd.DataFrame(
+        {
+            "period": "pre_post",
+            "mag_id": mag,
+            "contig": CONTIG,
+            "position": list(positions),
+            "gene_id": [GENE_AT[p] for p in positions],
+            "test_type": TEST_TYPE,
+            "min_p_value": q / 2,
+            "source_file": f"{mag}_single_sample.tsv.gz",
+            "q_value": q,
+        }
+    )
+    if group is not None:
+        frame.insert(6, "group_analyzed", group)
+    return frame
+
+
+def _write_table(path, *frames):
+    """Write the frames as one results table; returns the path."""
+    pd.concat(frames, ignore_index=True).to_csv(path, sep="\t", index=False)
+    return path
+
+
+def _load(paths, **kwargs):
+    """``load_significant_sites`` with the fixture's column and threshold."""
+    from alleleflux.scripts.evolution.dnds_from_timepoints import (
+        load_significant_sites,
+    )
+
+    kwargs.setdefault("test_type", TEST_TYPE)
+    return load_significant_sites(paths, "q_value", 0.05, **kwargs)
+
+
+class TestLoadSignificantSites:
+    """Which rows of the results table(s) become the job's sites."""
+
+    def test_keeps_significant_rows_of_the_test_and_strips_gene_names(self, tmp_path):
+        frame = _sites_frame([5, 6])
+        frame.loc[0, "gene_id"] += " "  # real tables carry such a trailing space
+        table = _write_table(
+            tmp_path / "t.tsv",
+            frame,
+            _sites_frame([0], q=0.8),  # not significant
+            _sites_frame([9]).assign(test_type="two_sample_paired_Wilcoxon"),
+        )
+        sites = _load([table])
+        assert list(sites.columns) == SITE_COLUMNS
+        assert sites["position"].tolist() == [5, 6]
+        assert sites["gene_id"].tolist() == [G1, G1]
+
+    def test_digit_only_group_column_is_matched(self, tmp_path):
+        # the column holds only the number 40, so pandas would read it as int
+        table = _write_table(tmp_path / "t.tsv", _sites_frame([5, 6], group=40))
+        assert pd.read_csv(table, sep="\t")["group_analyzed"].dtype.kind == "i"
+        sites = _load([table], group_analyzed="40")
+        assert sites["position"].tolist() == [5, 6]
+
+    def test_sites_of_the_other_group_are_not_used(self, tmp_path):
+        table = _write_table(
+            tmp_path / "t.tsv",
+            _sites_frame([5], group="g1"),
+            _sites_frame([6], group="g2"),
+        )
+        assert _load([table], group_analyzed="g2")["position"].tolist() == [6]
+
+    def test_sites_of_two_tables_are_united_and_counted_once(self, tmp_path):
+        # position 5 passes in both tables; 6 passes in the second only
+        first = _write_table(
+            tmp_path / "first.tsv",
+            _sites_frame([5], group="c"),
+            _sites_frame([6], group="c", q=0.8),
+        )
+        second = _write_table(tmp_path / "second.tsv", _sites_frame([5, 6], group="c"))
+        sites = _load([first, second], group_analyzed="c")
+        assert sites["position"].tolist() == [5, 6]
+
+    @pytest.mark.parametrize("with_status_column", [True, False])
+    def test_a_row_without_a_p_value_is_not_a_significant_site(
+        self, tmp_path, with_status_column
+    ):
+        no_p = _sites_frame([18])
+        no_p[["min_p_value", "q_value"]] = float("nan")
+        frames = [_sites_frame([5]), no_p]
+        if with_status_column:
+            # an extra last column must be ignored, whatever it holds
+            frames = [f.assign(p_value_status="ok") for f in frames]
+        sites = _load([_write_table(tmp_path / "t.tsv", *frames)])
+        assert sites["position"].tolist() == [5]
+
+    def test_sites_without_one_gene_are_dropped(self, tmp_path):
+        frame = _sites_frame([5, 6, 13])  # 13 is intergenic: no gene
+        frame.loc[1, "gene_id"] = f"{G1},{G2}"  # two overlapping genes
+        sites = _load([_write_table(tmp_path / "t.tsv", frame)])
+        assert sites["position"].tolist() == [5]
+
+    def test_each_table_is_read_once(self, tmp_path, monkeypatch):
+        tables = [
+            _write_table(tmp_path / f"{name}.tsv", _sites_frame([5, 6], mag=mag))
+            for name, mag in (("a", "MAG_A"), ("b", "MAG_B"))
+        ]
+        import alleleflux.scripts.evolution.dnds_from_timepoints as dnds
+
+        reads = []
+        real_read = pd.read_csv
+        monkeypatch.setattr(
+            dnds.pd,
+            "read_csv",
+            lambda p, *a, **k: reads.append(p) or real_read(p, *a, **k),
+        )
+        sites = _load(tables)
+        assert sorted(sites["mag_id"].unique()) == ["MAG_A", "MAG_B"]
+        assert len(reads) == 2  # two tables, two genomes: one read per TABLE
+
+    def test_no_significant_site_gives_an_empty_frame(self, tmp_path):
+        table = _write_table(tmp_path / "t.tsv", _sites_frame([5], q=0.8))
+        sites = _load([table])
+        assert sites.empty and list(sites.columns) == SITE_COLUMNS
+
+    def test_asking_for_a_group_the_table_cannot_filter_stops(self, tmp_path):
+        table = _write_table(tmp_path / "t.tsv", _sites_frame([5]))  # no group column
+        with pytest.raises(ValueError, match="group_analyzed.*t.tsv"):
+            _load([table], group_analyzed="g1")
+
+    def test_asking_for_a_test_the_table_cannot_filter_stops(self, tmp_path):
+        frame = _sites_frame([5]).drop(columns="test_type")
+        with pytest.raises(ValueError, match="test_type"):
+            _load([_write_table(tmp_path / "t.tsv", frame)])
+
+    def test_a_table_without_the_p_value_column_stops(self, tmp_path):
+        frame = _sites_frame([5]).drop(columns="q_value")
+        with pytest.raises(ValueError, match="q_value"):
+            _load([_write_table(tmp_path / "t.tsv", frame)])
+
+
+def _run_job(tmp_path, tables, *extra, mag_ids=None, prodigal=None, other_genome=False):
+    """Run the console script for the fixture's mouse on the given tables.
+
+    ``other_genome`` adds a cache for MAG_Y that holds a different mouse, so
+    our mouse has no sample for that genome.  Returns (CompletedProcess,
+    outdir).
+    """
+    cache_dir = tmp_path / "allele_freq_cache"
+    _write_cache(cache_dir)
+    if other_genome:
+        for sample, tp in (("other_pre", ANC_TP), ("other_post", DER_TP)):
+            path = cache_path(str(cache_dir), MAG_OTHER, tp)
+            _cache_frame(sample, tp, derived=False).to_parquet(path, index=False)
+    if prodigal is None:
+        prodigal = tmp_path / "genes.fna"
+        _write_prodigal(prodigal)
+    outdir = tmp_path / "dnds_out"
+    cmd = _cli() + [
+        "--significant_sites", *[str(t) for t in tables],
+        "--p_value_column", "q_value",
+        "--p_value_threshold", "0.05",
+        "--test-type", TEST_TYPE,
+        "--ancestral_sample_id", ANC_SAMPLE,
+        "--derived_sample_id", DER_SAMPLE,
+        "--cache_dir", str(cache_dir),
+        "--ancestral_timepoint", ANC_TP,
+        "--derived_timepoint", DER_TP,
+        "--prodigal_fasta", str(prodigal),
+        "--outdir", str(outdir),
+        "--prefix", "dnds",
+        "--cpus", "1",
+        *extra,
+    ]  # fmt: skip
+    if mag_ids:
+        cmd += ["--mag_ids", *mag_ids]
+    return subprocess.run(cmd, capture_output=True, text=True), outdir
+
+
+def _status(outdir):
+    """The job's per-genome status table, names as text."""
+    return pd.read_csv(outdir / "dnds_genome_status.tsv", sep="\t", dtype=str)
+
+
+class TestDndsJob:
+    """The console script as the workflow calls it: no genome list given."""
+
+    def test_genomes_come_from_the_table_and_each_gets_a_status_row(self, tmp_path):
+        table = _write_table(
+            tmp_path / "t.tsv",
+            _sites_frame(list(PLANTED)),
+            _sites_frame([5, 6], mag=MAG_OTHER),
+        )
+        done, outdir = _run_job(tmp_path, [table], other_genome=True)
+        assert done.returncode == 0, done.stderr
+        status = _status(outdir).set_index("mag_id")
+        assert list(_status(outdir).columns) == [
+            "mag_id",
+            "n_significant_sites",
+            "status",
+            "n_codon_events",
+        ]
+        # MAG_X: our mouse is in its cache and carries the four planted changes
+        assert status.loc[MAG].tolist() == ["4", "analysed", "4"]
+        # MAG_Y: significant sites, but our mouse has no sample for this genome.
+        # That is NOT "no change": it is said in so many words.
+        assert status.loc[MAG_OTHER].tolist() == ["2", "sample_not_in_cache", "0"]
+        assert len(_table(outdir, "codon_events_ng86.tsv")) == 4
+        assert not (outdir / MAG_OTHER).exists()
+
+    def test_examined_with_no_change_is_analysed_with_zero_events(self, tmp_path):
+        # position 0 is significant but the mouse's majority base did not flip
+        table = _write_table(tmp_path / "t.tsv", _sites_frame([0]))
+        done, outdir = _run_job(tmp_path, [table])
+        assert done.returncode == 0, done.stderr
+        assert _status(outdir).values.tolist() == [[MAG, "1", "analysed", "0"]]
+
+    def test_a_shared_group_reads_two_tables_and_a_digit_only_group(self, tmp_path):
+        # tables of two comparisons: 5 and 6 pass in the first, 6, 18 and 23 in
+        # the second; the group column holds only the number 40
+        first = _write_table(tmp_path / "first.tsv", _sites_frame([5, 6], group=40))
+        second = _write_table(
+            tmp_path / "second.tsv", _sites_frame([6, 18, 23], group=40)
+        )
+        done, outdir = _run_job(tmp_path, [first, second], "--group-analyzed", "40")
+        assert done.returncode == 0, done.stderr
+        assert _status(outdir).values.tolist() == [[MAG, "4", "analysed", "4"]]
+        events = _table(outdir, "codon_events_ng86.tsv")
+        assert sorted(events["contig_position"].astype(int)) == sorted(PLANTED)
+
+    def test_no_significant_site_ends_before_the_gene_file_is_opened(self, tmp_path):
+        table = _write_table(tmp_path / "t.tsv", _sites_frame([5], q=0.8))
+        # a gene file that does not exist: opening it would fail the job
+        done, outdir = _run_job(tmp_path, [table], prodigal=tmp_path / "missing.fna")
+        assert done.returncode == 0, done.stderr
+        assert (outdir / "no_eligible_mags").exists()
+        status = _status(outdir)
+        assert status.empty and "status" in status.columns
+
+    def test_a_named_genome_list_restricts_the_job(self, tmp_path):
+        table = _write_table(
+            tmp_path / "t.tsv",
+            _sites_frame(list(PLANTED)),
+            _sites_frame([5, 6], mag=MAG_OTHER),
+        )
+        done, outdir = _run_job(tmp_path, [table], mag_ids=[MAG], other_genome=True)
+        assert done.returncode == 0, done.stderr
+        assert _status(outdir)["mag_id"].tolist() == [MAG]
+
+    def test_a_missing_group_column_fails_the_job_by_name(self, tmp_path):
+        table = _write_table(tmp_path / "t.tsv", _sites_frame([5]))
+        done, _ = _run_job(tmp_path, [table], "--group-analyzed", "g1")
+        assert done.returncode != 0
+        assert "group_analyzed" in done.stderr

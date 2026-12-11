@@ -52,7 +52,6 @@ import itertools
 import logging
 import multiprocessing as mp
 import random
-from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -518,114 +517,121 @@ def _get_ng86_cache() -> dict:
 # --- Core Data Loading and Sequence Reconstruction ---
 
 
-def setup_and_load_data(
-    significant_sites_path,
-    mag_id,
+# What identifies one significant site.  A site that sits in two genes has one
+# row per gene upstream; such rows are dropped (see load_significant_sites).
+SITE_KEY_COLUMNS = ["mag_id", "contig", "position", "gene_id"]
+
+# Name columns are read as text.  A group, genome or gene name made of digits
+# (a group called ``40``) is otherwise read as a number and never equals the
+# text it is compared with: the filter matches no row and the job quietly
+# finds "nothing to do".
+_TEXT_COLUMNS = ("mag_id", "contig", "gene_id", "test_type", "group_analyzed")
+
+
+def load_significant_sites(
+    paths,
     p_value_column,
     p_value_threshold,
-    test_type,
-    group_analyzed,
+    test_type=None,
+    group_analyzed=None,
 ):
-    """
-    Loads and filters the initial significant sites data.
-    This function reads the significant sites file (output from p_value_summary.py)
-    and applies filtering to ensure we only analyze sites that meet our criteria.
+    """The significant sites one dN/dS job works on, from one or more results tables.
+
+    Each table (a per-site summary written by ``p_value_summary.py``) is read
+    ONCE, whatever the number of genomes in it, and filtered:
+
+    1. rows of ``test_type`` (when given) and of ``group_analyzed`` (when given);
+    2. rows with an empty p-value are dropped (no p-value, no significance);
+    3. rows with ``p_value_column <= p_value_threshold``;
+    4. rows naming exactly one gene (no gene, or several genes joined by a
+       comma, cannot be placed in a codon); gene names are stripped of spaces.
+
+    The surviving rows of all tables are then united: a site that passes in at
+    least one table is kept, once.  Several tables are given when the job's
+    group sits in several comparisons of a timepoint pair; its own change over
+    time is tested in each of them, and the site lists are near-identical.
+
+    Columns are picked by name, so extra columns of a table are ignored.
+
     Args:
-        significant_sites_path: Path to the significant sites file from p_value_summary.py
-        mag_id: The MAG ID to filter for
-        p_value_column: Either 'min_p_value' or 'q_value' for significance filtering
-        p_value_threshold: Threshold value for significance filtering
-        test_type: Optional test type to filter for.
-        group_analyzed: Optional group name to filter for.
+        paths: one or more results-table paths.
+        p_value_column: ``"min_p_value"`` or ``"q_value"``.
+        p_value_threshold: a site is significant at or below this value.
+        test_type: keep only rows of this test (the table's ``test_type`` word).
+        group_analyzed: keep only rows of this group (within-group tests).
+
     Returns:
-        A pandas DataFrame of sites to be processed, or None if no sites are found.
+        DataFrame with columns ``mag_id, contig, position, gene_id``, one row
+        per site, sorted; empty (same columns) when no site survives.
+
+    Raises:
+        ValueError: a table lacks a required column, or a filter was asked for
+        (``test_type``, ``group_analyzed``) and the table has no such column.
+        Skipping the filter instead would hand the job another group's sites.
+
+    Example: two tables for group ``c``.  Table 1 holds site 5 (q 0.01) and
+    site 6 (q 0.8); table 2 holds sites 5 and 6 (both q 0.01).  With threshold
+    0.05 the result is sites 5 and 6, each once: 5 passed in both tables, 6 in
+    the second.
     """
-    logger.info(f"Loading significant sites from {significant_sites_path}")
-    sig_sites_df = pd.read_csv(significant_sites_path, sep="\t")
-
-    # Validate required columns
-    required_columns = ["mag_id", "contig", "position", "gene_id", p_value_column]
-    missing_columns = [
-        col for col in required_columns if col not in sig_sites_df.columns
-    ]
-    if missing_columns:
-        logger.error(
-            f"Required columns {missing_columns} not found in significant_sites file. Cannot continue."
-        )
-        return None
-
-    logger.info(f"Filtering significant sites for mag_id '{mag_id}'")
-    sig_sites_df = sig_sites_df[sig_sites_df["mag_id"] == mag_id].copy()
-    logger.info(f"Found {len(sig_sites_df):,} sites for mag_id '{mag_id}'")
-
-    if sig_sites_df.empty:
-        logger.warning(f"No sites found for mag_id '{mag_id}'.")
-        return None
-
-    # Filter by test type if specified
+    wanted = SITE_KEY_COLUMNS + [p_value_column]
     if test_type:
-        if "test_type" in sig_sites_df.columns:
-            logger.info(f"Filtering for test type: {test_type} ")
-            sig_sites_df = sig_sites_df[sig_sites_df["test_type"] == test_type].copy()
-            logger.info(
-                f"After test type filtering, {len(sig_sites_df):,} sites remain for mag_id '{mag_id}'."
-            )
-        else:
-            logger.warning(
-                "`--test-type` provided but 'test_type' column not found. Skipping test type filtering."
-            )
-
-    # Filter by group_analyzed if specified
+        wanted.append("test_type")
     if group_analyzed:
-        if "group_analyzed" in sig_sites_df.columns:
-            logger.info(
-                f"Filtering for group_analyzed: {group_analyzed} for mag_id '{mag_id}'"
-            )
-            # Ensure the column doesn't have mixed types that would break comparison
-            sig_sites_df = sig_sites_df[
-                sig_sites_df["group_analyzed"] == group_analyzed
-            ].copy()
-            logger.info(
-                f"After group filtering, {len(sig_sites_df)} sites remain for mag_id '{mag_id}'."
-            )
-        else:
-            logger.warning(
-                "`--group-analyzed` provided but 'group_analyzed' column not found. Skipping group filtering."
-            )
+        wanted.append("group_analyzed")
 
-    # Apply significance threshold filtering
-    logger.info(
-        f"Applying significance threshold: {p_value_column} <= {p_value_threshold}"
-    )
-    sig_sites_df = sig_sites_df[
-        sig_sites_df[p_value_column] <= p_value_threshold
-    ].copy()
-    logger.info(
-        f"After significance filtering ({p_value_column} <= {p_value_threshold}), "
-        f"{len(sig_sites_df)} significant sites remain"
-    )
-
-    if sig_sites_df.empty:
-        logger.warning(
-            f"No sites meet the significance threshold ({p_value_column} <= {p_value_threshold}) "
-            "and other filter criteria."
+    kept = []
+    for path in paths:
+        logger.info(f"Loading significant sites from {path}")
+        # One pass over the table, only the columns used; names as text.
+        table = pd.read_csv(
+            path,
+            sep="\t",
+            usecols=lambda column: column in wanted,
+            dtype={column: str for column in _TEXT_COLUMNS},
         )
-        return None
+        missing = [column for column in wanted if column not in table.columns]
+        if missing:
+            raise ValueError(
+                f"Column(s) {missing} not found in the results table {path}. "
+                "They are needed to pick this job's significant sites "
+                f"(test_type={test_type!r}, group_analyzed={group_analyzed!r})."
+            )
+        n_rows = len(table)
 
-    logger.info(
-        "Pre-filtering sites to include only those with a valid, single gene_id."
-    )
-    sites_to_process = sig_sites_df.dropna(subset=["gene_id"]).copy()
-    sites_to_process["gene_id"] = sites_to_process["gene_id"].astype(str).str.strip()
-    sites_to_process = sites_to_process[~sites_to_process["gene_id"].str.contains(",")]
+        if test_type:
+            table = table[table["test_type"] == test_type]
+        if group_analyzed:
+            table = table[table["group_analyzed"] == str(group_analyzed)]
 
-    logger.info(
-        f"After pre-filtering, {len(sites_to_process)} sites remain with valid single gene_id for mag_id '{mag_id}'."
+        # A row with no p-value is not a significant site.  Counted, so a
+        # table full of them does not pass for a table with no signal.
+        has_p = table[p_value_column].notna()
+        if not has_p.all():
+            logger.warning(
+                f"{path}: {int((~has_p).sum()):,} row(s) of this test and group "
+                f"have no {p_value_column}; they are not counted as significant."
+            )
+        table = table[has_p & (table[p_value_column] <= p_value_threshold)]
+
+        # Exactly one gene per site.
+        table = table.dropna(subset=["gene_id"])
+        table = table.assign(gene_id=table["gene_id"].str.strip())
+        table = table[(table["gene_id"] != "") & ~table["gene_id"].str.contains(",")]
+        logger.info(
+            f"{path}: {len(table):,} of {n_rows:,} rows are significant sites of "
+            f"this job ({p_value_column} <= {p_value_threshold})"
+        )
+        kept.append(table[SITE_KEY_COLUMNS])
+
+    sites = pd.concat(kept, ignore_index=True) if kept else pd.DataFrame()
+    if sites.empty:
+        return pd.DataFrame(columns=SITE_KEY_COLUMNS)
+    return (
+        sites.drop_duplicates(subset=SITE_KEY_COLUMNS)
+        .sort_values(SITE_KEY_COLUMNS)
+        .reset_index(drop=True)
     )
-    if sites_to_process.empty:
-        logger.warning("No processable sites found after all filtering steps.")
-        return None
-    return sites_to_process
 
 
 def get_major_allele(row, ref_base):
@@ -1764,31 +1770,49 @@ def load_sample_counts(cache_dir, mag_id, timepoint, sample_id):
     )
 
 
-def process_mag(mag_id, args, prodigal_records):
-    """Process a single MAG and write output files."""
-    # logger.info(f"--- Processing MAG: {mag_id} ---")
+# The words of the per-genome status table (see process_mag).
+STATUS_ANALYSED = "analysed"
+STATUS_SAMPLE_NOT_IN_CACHE = "sample_not_in_cache"
+STATUS_COLUMNS = ["mag_id", "n_significant_sites", "status", "n_codon_events"]
+
+
+def process_mag(mag_id, sites_to_process, args, prodigal_records):
+    """dN/dS of one genome for the job's mouse; writes its tables, returns its status.
+
+    Args:
+        mag_id: the genome.
+        sites_to_process: this genome's significant sites (its rows of
+            ``load_significant_sites``; at least one).
+        args: the parsed command line.
+        prodigal_records: the gene file, as ``parse_prodigal_records`` gives it.
+
+    Returns:
+        dict with the ``STATUS_COLUMNS``: the genome, how many significant
+        sites it was examined at, and one of two words:
+
+        * ``analysed``: both of the mouse's samples are in the genome's cache
+          and the sites were examined; ``n_codon_events`` counts the codons
+          whose majority base changed (0 = examined, nothing changed);
+        * ``sample_not_in_cache``: the earlier or the later sample did not pass
+          QC for this genome, so nothing could be examined.  Without this row
+          the two cases would look the same: no output file either way.
+
+    Example: a genome with 4 significant sites, 3 of them with a changed
+    majority base in two codons -> ``{"mag_id": "MAG_A",
+    "n_significant_sites": 4, "status": "analysed", "n_codon_events": 2}``.
+    """
+    status = {
+        "mag_id": mag_id,
+        "n_significant_sites": len(sites_to_process),
+        "status": STATUS_ANALYSED,
+        "n_codon_events": 0,
+    }
 
     # Create a copy of the args object to avoid modifying the original
     mag_args = argparse.Namespace(**vars(args))
     # Update the prefix and outdir for this specific MAG
     mag_args.prefix = f"{args.prefix}_{mag_id}_{args.test_type}_{args.p_value_column}"
     mag_args.outdir = args.outdir / mag_id
-
-    # 1. Load and filter significant sites for this MAG
-    sites_to_process = setup_and_load_data(
-        args.significant_sites,
-        mag_id,
-        mag_args.p_value_column,
-        mag_args.p_value_threshold,
-        mag_args.test_type,
-        mag_args.group_analyzed,
-    )
-    if sites_to_process is None or sites_to_process.empty:
-        #     logger.warning(
-        #         f"No processable sites found for MAG {mag_id} after filtering. Writing empty files and skipping."
-        #     )
-        #     write_output_files(None, None, mag_args, None, None, None, None)
-        return
 
     # 2. The two samples' counts, from the cache (QC-passing, site-filtered).
     ancestral_profile_df = load_sample_counts(
@@ -1810,7 +1834,8 @@ def process_mag(mag_id, args, prodigal_records):
             f"{mag_args.derived_sample_id if derived_profile_df is None else ''} "
             f"(did not pass QC for this MAG). Skipping."
         )
-        return
+        status["status"] = STATUS_SAMPLE_NOT_IN_CACHE
+        return status
 
     # 3. Reconstruct Ancestral Sequences
     logger.info(
@@ -1890,6 +1915,31 @@ def process_mag(mag_id, args, prodigal_records):
         prodigal_records,
         global_dnds_summary_df,
     )
+    status["n_codon_events"] = 0 if results_df is None else len(results_df)
+    return status
+
+
+# What a pool worker needs besides the genome's name.  Handed to each worker
+# ONCE, when it starts (see _init_worker): the gene file is large, and sending
+# it along with every genome would copy it once per genome.
+_WORKER_STATE = {}
+
+
+def _init_worker(args, prodigal_records, sites_by_mag):
+    """Pool initializer: keep the job's shared inputs in the worker."""
+    _WORKER_STATE["args"] = args
+    _WORKER_STATE["prodigal_records"] = prodigal_records
+    _WORKER_STATE["sites_by_mag"] = sites_by_mag
+
+
+def _process_mag_in_worker(mag_id):
+    """One genome in a pool worker; returns ``process_mag``'s status row."""
+    return process_mag(
+        mag_id,
+        _WORKER_STATE["sites_by_mag"][mag_id],
+        _WORKER_STATE["args"],
+        _WORKER_STATE["prodigal_records"],
+    )
 
 
 def main():
@@ -1902,14 +1952,18 @@ def main():
         "--significant_sites",
         required=True,
         type=Path,
-        help="Path to the significant sites dataframe (TSV) from p_value_summary.py. "
-        "Expected columns: mag_id, contig, position, gene_id, test_type, min_p_value, q_value.",
+        nargs="+",
+        help="One or more per-site results tables (TSV) from p_value_summary.py. "
+        "Several tables are united: a site significant in at least one is used, once. "
+        "Columns read: mag_id, contig, position, gene_id, the chosen p-value column, "
+        "test_type, and group_analyzed when --group-analyzed is given.",
     )
     parser.add_argument(
         "--mag_ids",
         nargs="+",
-        required=True,
-        help="One or more MAG IDs to process.",
+        default=None,
+        help="Restrict the job to these MAG IDs. Default: every MAG with at least one "
+        "significant site in the table(s).",
     )
     parser.add_argument(
         "--p_value_column",
@@ -1949,7 +2003,8 @@ def main():
     parser.add_argument(
         "--group-analyzed",
         type=str,
-        help="Filter the `significant_sites` dataframe for a specific group, if the 'group_analyzed' column is present.",
+        help="Use only the significant sites of this group (the tables' 'group_analyzed' "
+        "column; a table without it stops the command).",
     )
     parser.add_argument(
         "--ancestral_sample_id",
@@ -2009,6 +2064,39 @@ def main():
     # Setup logging with the specified level
     setup_logging(level=getattr(logging, args.log_level))
 
+    # 1. This job's significant sites, read once from each table, and the
+    # genomes that have any.
+    sites = load_significant_sites(
+        args.significant_sites,
+        args.p_value_column,
+        args.p_value_threshold,
+        args.test_type,
+        args.group_analyzed,
+    )
+    if args.mag_ids:
+        sites = sites[sites["mag_id"].isin(args.mag_ids)]
+    sites_by_mag = {mag_id: frame for mag_id, frame in sites.groupby("mag_id")}
+    mag_ids = sorted(sites_by_mag)
+
+    args.outdir.mkdir(parents=True, exist_ok=True)
+    status_path = args.outdir / f"{args.prefix}_genome_status.tsv"
+    no_genome_marker = args.outdir / "no_eligible_mags"
+
+    # 2. No significant site: say so and stop BEFORE the gene file is opened.
+    # Reading that file is the job's main cost, and a cell with tested genomes
+    # but no significant site sends one such job per mouse.
+    if not mag_ids:
+        pd.DataFrame(columns=STATUS_COLUMNS).to_csv(status_path, sep="\t", index=False)
+        no_genome_marker.touch()
+        logger.info(
+            "No genome has a significant site for this job "
+            f"({args.p_value_column} <= {args.p_value_threshold}, "
+            f"test {args.test_type}, group {args.group_analyzed}). Nothing to analyse."
+        )
+        return
+    # a marker left by an earlier attempt that found nothing would now mislead
+    no_genome_marker.unlink(missing_ok=True)
+
     # Load Prodigal records once for all MAGs
     logger.info("Loading gene annotation file...")
     # Shared reader: {gene_id: {"record", "start", "end", "strand"}} with
@@ -2016,8 +2104,11 @@ def main():
     prodigal_records = parse_prodigal_records(args.prodigal_fasta)
 
     # Determine number of CPUs to use, ensuring it doesn't exceed the number of MAGs
-    num_cpus = min(args.cpus, len(args.mag_ids))
-    logger.info(f"Using {num_cpus} CPUs to process {len(args.mag_ids)} MAGs")
+    num_cpus = min(args.cpus, len(mag_ids))
+    logger.info(
+        f"Using {num_cpus} CPUs to process {len(mag_ids)} MAGs "
+        f"({len(sites):,} significant sites)"
+    )
 
     # Log which samples are being used as ancestral and derived
     logger.info(
@@ -2031,24 +2122,29 @@ def main():
     # On Windows/macOS: no effect (spawn creates fresh processes), but doesn't hurt.
     _ = _get_ng86_cache()
 
-    # Process each MAG using multiprocessing
-    sorted_mag_ids = sorted(args.mag_ids)
-
-    # Create a partial function with fixed args and prodigal_records
-    process_mag_partial = partial(
-        process_mag, args=args, prodigal_records=prodigal_records
-    )
-
-    # Use multiprocessing with imap_unordered and tqdm
-    with mp.Pool(processes=num_cpus) as pool:
-        # Use imap_unordered to get results as they complete
-        list(
+    # 3. One genome per task.  The shared inputs go to each worker once, through
+    # the initializer; a task carries the genome's name only.
+    with mp.Pool(
+        processes=num_cpus,
+        initializer=_init_worker,
+        initargs=(args, prodigal_records, sites_by_mag),
+    ) as pool:
+        statuses = list(
             tqdm(
-                pool.imap_unordered(process_mag_partial, sorted_mag_ids),
-                total=len(sorted_mag_ids),
+                pool.imap_unordered(_process_mag_in_worker, mag_ids),
+                total=len(mag_ids),
                 desc="Processing MAGs",
             )
         )
+
+    # 4. One status row per genome, so "examined, nothing changed" can be told
+    # from "this mouse has no sample for this genome".
+    status_df = pd.DataFrame(statuses, columns=STATUS_COLUMNS).sort_values("mag_id")
+    status_df.to_csv(status_path, sep="\t", index=False)
+    logger.info(
+        f"Wrote the status of {len(status_df)} genome(s) to {status_path}: "
+        f"{status_df['status'].value_counts().to_dict()}"
+    )
 
     logger.info("Analysis completed successfully for all processed MAGs!")
 

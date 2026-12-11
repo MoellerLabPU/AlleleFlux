@@ -767,7 +767,7 @@ def dnds_cells():
 
 
 def generate_dnds_analysis_targets():
-    """The dN/dS targets of the whole run: three roll-up tables per cell.
+    """The dN/dS targets of the whole run: four roll-up tables per cell.
 
     The roll-up tables of a cell (``dnds_rollup_tables``) are made from its
     per-mouse results, so asking for them pulls one dN/dS job per paired mouse

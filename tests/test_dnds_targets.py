@@ -251,6 +251,9 @@ class TestScopesAndPaths:
             "mouse_genome": "/out/dnds_analysis/a_b/40/dnds_mouse_genome_a_b_40.tsv",
             "mouse_gene": "/out/dnds_analysis/a_b/40/dnds_mouse_gene_a_b_40.tsv",
             "genome": "/out/dnds_analysis/a_b/40/dnds_genome_a_b_40.tsv",
+            "mouse_genome_global": (
+                "/out/dnds_analysis/a_b/40/dnds_mouse_genome_global_a_b_40.tsv"
+            ),
         }
 
 
@@ -332,7 +335,7 @@ class TestCells:
 
 
 class TestTargets:
-    def test_targets_are_the_three_rollup_tables_of_every_cell_each_once(self):
+    def test_targets_are_the_four_rollup_tables_of_every_cell_each_once(self):
         fns = _load_targets(
             within=True,
             eligible={
@@ -348,7 +351,7 @@ class TestTargets:
         ]
         assert got == expect
         # the shared group sits in two comparisons but is asked for once
-        assert len(got) == len(set(got)) == 9
+        assert len(got) == len(set(got)) == 12  # 3 cells x 4 tables
 
     def test_no_target_when_dnds_is_switched_off(self):
         fns = _load_targets(
@@ -372,3 +375,74 @@ class TestTargets:
         assert "generate_dnds_analysis_targets(tp, gr)" not in text
         loop_end = text.index("generate_significant_sites_summary_targets()")
         assert text.index("generate_dnds_analysis_targets()") > loop_end
+
+
+DNDS_RULES = PIPELINE / "rules" / "dnds_analysis.smk"
+
+
+def _rule_block(text, name):
+    """The text of one ``rule <name>:`` block of a .smk file."""
+    start = text.index(f"rule {name}:")
+    nxt = text.find("\nrule ", start + 1)
+    return text[start : nxt if nxt != -1 else len(text)]
+
+
+class TestRuleFile:
+    """The dN/dS rules call the commands and do no table work themselves."""
+
+    def test_the_per_mouse_rule_writes_into_its_cell(self):
+        block = _rule_block(DNDS_RULES.read_text(), "dnds_from_timepoints")
+        assert 'dnds_sentinel("{scope}", "{group}", "{subject_id}")' in block
+        assert "--group-analyzed" in block
+        assert "witness_timepoints=False" in DNDS_RULES.read_text()
+        # the done marker only after the command succeeded
+        assert block.index("alleleflux-dnds-from-timepoints") < block.index(
+            "touch {output.sentinel}"
+        )
+
+    def test_no_table_reading_or_old_setting_is_left_in_the_rules(self):
+        text = DNDS_RULES.read_text()
+        assert "pd.read_csv" not in text
+        assert "group_analyzed" not in text
+        assert "run:" not in text
+        assert "--mag_ids" not in text
+
+    @pytest.mark.parametrize("rule", ["dnds_from_timepoints", "dnds_rollup"])
+    def test_every_param_is_used_in_the_shell_command(self, rule):
+        block = _rule_block(DNDS_RULES.read_text(), rule)
+        params = block[block.index("    params:") : block.index("    retries:")]
+        names = [
+            line.strip().split("=")[0]
+            for line in params.splitlines()[1:]
+            if line.startswith("        ")
+            and not line.startswith("         ")
+            and "=" in line
+            and not line.strip().startswith("#")
+        ]
+        assert names, "no params found"
+        shell = block[block.index("    shell:") :]
+        assert [n for n in names if f"{{params.{n}}}" not in shell] == []
+
+    def test_every_rollup_table_is_an_output_and_a_flag(self):
+        """Each table named by dnds_rollup_tables is a rule output passed to
+        the command as --out_<key>; a table added to one but not the other
+        would never be written, or never be waited for."""
+        block = _rule_block(DNDS_RULES.read_text(), "dnds_rollup")
+        shell = block[block.index("    shell:") :]
+        keys = _load_common()["dnds_rollup_tables"]("a_b", "g").keys()
+        assert sorted(keys) == [
+            "genome",
+            "mouse_gene",
+            "mouse_genome",
+            "mouse_genome_global",
+        ]
+        for key in keys:
+            assert (
+                f'{key}=dnds_rollup_tables("{{scope}}", "{{group}}")["{key}"]' in block
+            )
+            assert f"--out_{key} {{output.{key}}}" in shell
+
+    def test_the_rollup_waits_for_every_mouse_of_its_cell(self):
+        block = _rule_block(DNDS_RULES.read_text(), "dnds_rollup")
+        assert "dnds_cell_subjects(wildcards.scope, wildcards.group)" in block
+        assert 'dnds_rollup_tables("{scope}", "{group}")' in block

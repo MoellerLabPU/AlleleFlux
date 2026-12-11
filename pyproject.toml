@@ -93,6 +93,7 @@ alleleflux-cmh = "alleleflux.scripts.statistics.CMH:main"
 
 # Evolution
 alleleflux-dnds-from-timepoints = "alleleflux.scripts.evolution.dnds_from_timepoints:main"
+alleleflux-dnds-rollup = "alleleflux.scripts.evolution.dnds_rollup:main"
 
 # Accessory scripts
 alleleflux-create-mag-mapping = "alleleflux.scripts.accessory.create_mag_mapping:main"
