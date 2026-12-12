@@ -519,3 +519,263 @@ class TestLabelsAsCategories:
                     three_sample_cache, "MAG_A", "pre", {"r": dict(labels="codes")}
                 )
             )
+
+
+# ---------------------------------------------------------------------------
+# Only the blocks of the wanted samples are read
+# ---------------------------------------------------------------------------
+#
+# A cache file is a row of blocks (Parquet "row groups"); the writer puts one
+# sample's rows after the other, so a block holds one sample (a large sample
+# is cut into several blocks).  Each block's footer entry says the lowest and
+# highest sample name inside it.  A read that names its samples uses that to
+# open only the blocks that can hold one of them, instead of walking the
+# whole file and throwing most rows away.  The rows handed out must be
+# exactly the rows a full walk hands out.
+
+from itertools import combinations
+
+
+class _RecordingReader:
+    """The real cache reader, noting which blocks each read asked for."""
+
+    def __init__(self, real, asked):
+        self._real, self._asked = real, asked
+
+    def __getattr__(self, name):  # everything else is the real reader's
+        return getattr(self._real, name)
+
+    def iter_batches(self, *args, **kwargs):
+        # None = no block named = every block of the file is read
+        self._asked.append(kwargs.get("row_groups"))
+        return self._real.iter_batches(*args, **kwargs)
+
+
+def _record_blocks(monkeypatch):
+    """From here on, note the ``row_groups`` of every read of a cache file."""
+    asked = []
+    real_open = cache_io._open
+
+    def recording_open(cache_dir, mag_id, timepoint):
+        return _RecordingReader(real_open(cache_dir, mag_id, timepoint), asked)
+
+    monkeypatch.setattr(cache_io, "_open", recording_open)
+    return asked
+
+
+def _full_scan(cache_dir, mag, timepoint, sample_ids):
+    """The rows of ``sample_ids`` found the slow, obvious way: read the WHOLE
+    file, then keep the wanted samples.  Labels as text and a ``timepoint``
+    column, as the reader hands them out."""
+    whole = pq.read_table(cache_path(cache_dir, mag, timepoint)).to_pandas()
+    for col in ("contig", "sample_id", "group", "subjectID", "replicate", "ref_base"):
+        whole[col] = whole[col].astype(str)
+    whole["timepoint"] = timepoint
+    return whole[whole["sample_id"].isin(list(sample_ids))].reset_index(drop=True)
+
+
+# The awkward file's blocks, in order.  Sample names are chosen so that the
+# name range of block 2 (s2_pre .. s4_pre) also covers s3_pre, which lives in
+# block 3: the footer cannot rule block 2 out for s3_pre.
+_MIXED_BLOCKS = [
+    [("c1", p, "s1_pre", "20", "m1", 10 + p, 0, 0, 0) for p in (1, 2)],  # s1, part 1
+    [("c1", p, "s1_pre", "20", "m1", 10 + p, 0, 0, 0) for p in (3, 4)],  # s1, part 2
+    [("c1", 1, "s2_pre", "40", "m2", 0, 0, 21, 0)]
+    + [("c1", p, "s4_pre", "40", "m4", 0, 5, 0, 40 + p) for p in (1, 3)],  # s2 + s4
+    [("c1", p, "s3_pre", "40", "m3", 30 + p, 0, 0, 1) for p in (2, 4)],  # s3
+    [("c1", 2, "s5_pre", "20", "m5", 0, 50, 0, 0)],  # s5
+]
+_MIXED_SAMPLES = ["s1_pre", "s2_pre", "s3_pre", "s4_pre", "s5_pre"]
+
+
+@pytest.fixture
+def mixed_block_cache(tmp_path):
+    """One file with blocks as awkward as a cache may have them (see above)."""
+    d = str(tmp_path / "allele_freq_cache")
+    write_cache_in_batches(d, "MAG_A", "pre", _MIXED_BLOCKS)
+    return d
+
+
+class TestBlocksThatCanHoldASample:
+    """``row_groups_holding``: the blocks a read of some samples must open."""
+
+    def test_one_sample_per_block_gives_exactly_that_sample_s_blocks(
+        self, three_sample_cache
+    ):
+        # three_sample_cache: block 0 = s1_pre, block 1 = s2_pre, block 2 = s3_pre
+        block_of = {"s1_pre": 0, "s2_pre": 1, "s3_pre": 2}
+        reader = cache_io._open(three_sample_cache, "MAG_A", "pre")
+        # every subset of the three samples, the empty one included
+        for size in range(4):
+            for wanted in combinations(block_of, size):
+                assert cache_io.row_groups_holding(reader, wanted) == sorted(
+                    block_of[s] for s in wanted
+                ), wanted
+
+    def test_a_sample_cut_into_two_blocks_gets_both(self, mixed_block_cache):
+        reader = cache_io._open(mixed_block_cache, "MAG_A", "pre")
+        assert cache_io.row_groups_holding(reader, ["s1_pre"]) == [0, 1]
+
+    def test_a_block_that_might_hold_the_sample_is_kept(self, mixed_block_cache):
+        reader = cache_io._open(mixed_block_cache, "MAG_A", "pre")
+        # block 2 holds s2_pre and s4_pre; s3_pre sorts between them, so the
+        # footer cannot say it is absent there: block 2 is kept besides s3's own
+        assert cache_io.row_groups_holding(reader, ["s3_pre"]) == [2, 3]
+        assert cache_io.row_groups_holding(reader, ["s4_pre", "s5_pre"]) == [2, 4]
+
+    def test_a_sample_outside_every_block_s_range_gets_no_block(
+        self, mixed_block_cache
+    ):
+        reader = cache_io._open(mixed_block_cache, "MAG_A", "pre")
+        assert cache_io.row_groups_holding(reader, ["s9_pre"]) == []
+        assert cache_io.row_groups_holding(reader, []) == []
+
+    def test_numbers_are_compared_as_text(self, tmp_path):
+        # a sheet may name samples with digits only; the cache stores text
+        d = str(tmp_path / "allele_freq_cache")
+        write_cache_in_batches(
+            d,
+            "MAG_A",
+            "pre",
+            [
+                [("c1", 1, "101", "20", "m1", 10, 0, 0, 0)],
+                [("c1", 1, "102", "20", "m2", 0, 0, 10, 0)],
+            ],
+        )
+        reader = cache_io._open(d, "MAG_A", "pre")
+        assert cache_io.row_groups_holding(reader, [102]) == [1]
+
+    def test_names_beyond_plain_ascii_in_a_shared_block_are_found(self, tmp_path):
+        # The footer's lowest and highest name are picked by the file format's
+        # own ordering of text.  If the reader ordered names differently, a
+        # wanted sample inside a SHARED block could look as if it were outside
+        # the block's range and its rows would be dropped without a word.
+        # Accented, Greek and CJK names share blocks with plain ones here, and
+        # every subset must give the rows of a full scan.
+        d = str(tmp_path / "allele_freq_cache")
+        names = ["b_pre", "é_pre", "Z_pre", "ω_pre", "名_pre", "a_pre"]
+        blocks = [
+            [("c1", 1, "b_pre", "20", "m1", 10, 0, 0, 0)]
+            + [("c1", 1, "é_pre", "20", "m2", 0, 11, 0, 0)],
+            [("c1", 1, "Z_pre", "20", "m3", 0, 0, 12, 0)]
+            + [("c1", 1, "ω_pre", "20", "m4", 0, 0, 0, 13)]
+            + [("c1", 2, "名_pre", "20", "m5", 14, 0, 0, 0)],
+            [("c1", 1, "a_pre", "20", "m6", 15, 0, 0, 0)],
+        ]
+        write_cache_in_batches(d, "MAG_A", "pre", blocks)
+        block_of = {"b_pre": 0, "é_pre": 0, "Z_pre": 1, "ω_pre": 1, "名_pre": 1}
+        block_of["a_pre"] = 2
+        reader = cache_io._open(d, "MAG_A", "pre")
+        for size in range(len(names) + 1):
+            for wanted in combinations(names, size):
+                # every block that really holds a wanted sample must be listed
+                listed = cache_io.row_groups_holding(reader, wanted)
+                assert {block_of[s] for s in wanted} <= set(listed), wanted
+                got = load_cache_sites(d, "MAG_A", ["pre"], sample_ids=list(wanted))
+                expected = _full_scan(d, "MAG_A", "pre", wanted)
+                if expected.empty:
+                    assert len(got) == 0, wanted
+                else:
+                    pd.testing.assert_frame_equal(got, expected)
+
+    def test_without_footer_statistics_every_block_is_kept(self, tmp_path):
+        # A file written without statistics says nothing about its blocks, so
+        # none can be ruled out.
+        d = str(tmp_path / "allele_freq_cache")
+        path = cache_path(d, "MAG_A", "pre")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        writer = None
+        for rows in _MIXED_BLOCKS:
+            table = pa.Table.from_pandas(_frame(rows, "pre"), preserve_index=False)
+            if writer is None:
+                writer = pq.ParquetWriter(path, table.schema, write_statistics=False)
+            writer.write_table(table)
+        writer.close()
+        reader = cache_io._open(d, "MAG_A", "pre")
+        assert cache_io.row_groups_holding(reader, ["s5_pre"]) == [0, 1, 2, 3, 4]
+        # ...and the read still hands out the sample's rows only
+        got = load_cache_sites(d, "MAG_A", ["pre"], sample_ids=["s5_pre"])
+        pd.testing.assert_frame_equal(got, _full_scan(d, "MAG_A", "pre", ["s5_pre"]))
+
+
+class TestOnlyTheWantedSamplesBlocksAreRead:
+    """The reader opens the blocks ``row_groups_holding`` names, and hands out
+    the same rows as a walk of the whole file."""
+
+    def test_a_read_naming_samples_asks_only_for_their_blocks(
+        self, three_sample_cache, monkeypatch
+    ):
+        asked = _record_blocks(monkeypatch)
+        got = load_cache_sites(
+            three_sample_cache, "MAG_A", ["pre"], sample_ids=["s2_pre"]
+        )
+        assert asked == [[1]]  # one read, of block 1 (s2_pre's) only
+        assert got["sample_id"].tolist() == ["s2_pre"] * 3
+        assert got["position"].tolist() == [1, 2, 3]
+
+    def test_a_read_naming_no_sample_reads_every_block(
+        self, three_sample_cache, monkeypatch
+    ):
+        asked = _record_blocks(monkeypatch)
+        got = load_cache_sites(three_sample_cache, "MAG_A", ["pre"])
+        assert asked == [None]  # no block named: the whole file
+        assert len(got) == 9
+
+    def test_several_readings_read_the_blocks_of_all_their_samples(
+        self, three_sample_cache, monkeypatch
+    ):
+        asked = _record_blocks(monkeypatch)
+        views = {
+            "first": dict(sample_ids=["s1_pre"], columns=["A"]),
+            "second": dict(sample_ids=["s3_pre"], sites=_sites([("c1", 4)])),
+        }
+        per_batch = list(iter_cache_views(three_sample_cache, "MAG_A", "pre", views))
+        assert asked == [[0, 2]]  # s1's block and s3's block, never s2's
+        first = pd.concat([got["first"] for got in per_batch if "first" in got])
+        second = pd.concat([got["second"] for got in per_batch if "second" in got])
+        assert first["sample_id"].tolist() == ["s1_pre"] * 4
+        assert second[["sample_id", "position"]].values.tolist() == [["s3_pre", 4]]
+
+    def test_one_reading_without_sample_names_keeps_every_block(
+        self, three_sample_cache, monkeypatch
+    ):
+        # "candidates" wants its sites in EVERY sample, so no block can go
+        asked = _record_blocks(monkeypatch)
+        views = {
+            "coverage": dict(sample_ids=["s1_pre"], columns=["total_coverage"]),
+            "candidates": dict(sites=_sites([("c1", 2)]), columns=["A"]),
+        }
+        per_batch = list(iter_cache_views(three_sample_cache, "MAG_A", "pre", views))
+        assert asked == [None]
+        candidates = pd.concat([got["candidates"] for got in per_batch])
+        assert sorted(candidates["sample_id"]) == ["s1_pre", "s2_pre", "s3_pre"]
+
+    def test_a_sample_that_is_not_in_the_file_reads_no_block(
+        self, three_sample_cache, monkeypatch
+    ):
+        asked = _record_blocks(monkeypatch)
+        got = load_cache_sites(
+            three_sample_cache, "MAG_A", ["pre"], sample_ids=["s9_pre"]
+        )
+        assert asked == []  # no block can hold it: nothing is read
+        assert len(got) == 0 and {"contig", "position", "sample_id"} <= set(got.columns)
+
+    def test_every_set_of_samples_gives_the_rows_of_a_full_scan(
+        self, mixed_block_cache
+    ):
+        # All 32 subsets of the five samples (the empty one included), each
+        # also with a sample the file does not hold: same rows, same order,
+        # same values as reading the whole file and filtering afterwards.
+        d = mixed_block_cache
+        checked = 0
+        for size in range(len(_MIXED_SAMPLES) + 1):
+            for subset in combinations(_MIXED_SAMPLES, size):
+                for wanted in (list(subset), list(subset) + ["s9_pre"]):
+                    got = load_cache_sites(d, "MAG_A", ["pre"], sample_ids=wanted)
+                    expected = _full_scan(d, "MAG_A", "pre", wanted)
+                    if expected.empty:
+                        assert len(got) == 0, wanted
+                    else:
+                        pd.testing.assert_frame_equal(got, expected)
+                    checked += 1
+        assert checked == 64

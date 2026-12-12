@@ -12,6 +12,13 @@ sample after the other (a sample's rows in genome order, cut into row groups),
 so each sample spans the whole genome and Parquet statistics cannot skip any
 group by position; a whole-file read of a large cache (measured: 1.1 GB, 180 M
 rows for one genome at one timepoint) does not fit in memory, a batch does.
+They CAN skip by sample: a row group holds one sample (a large sample is cut
+into several), and its footer entry gives the lowest and highest sample name
+inside.  A read that names its samples opens only the row groups that can
+hold one of them (``row_groups_holding``); measured on a 574-sample file of
+679 row groups (421 million rows), one sample's 890,004 rows came back in
+0.47 s instead of 15.8 s, and a sample that is not in the file cost 0.01 s.
+What is left is turning the sample's own rows into a table.
 Label columns arrive dictionary-encoded (a per-row-group codebook, "0 =
 s1_pre"); pyarrow filters them as they are and pandas receives them as
 categories, which are cast to plain ``str`` on the way out.
@@ -33,6 +40,7 @@ row came from.
 
 from __future__ import annotations
 
+import bisect
 import os
 
 import numpy as np
@@ -203,6 +211,72 @@ class SiteMatcher:
         return rows
 
 
+def _as_bytes(name) -> bytes:
+    """A sample name as the bytes Parquet stores (UTF-8); bytes pass through."""
+    return name if isinstance(name, bytes) else str(name).encode("utf-8")
+
+
+def row_groups_holding(reader: pq.ParquetFile, sample_ids) -> list[int]:
+    """The row groups of a cache file that CAN hold a row of ``sample_ids``.
+
+    Args:
+        reader: the open cache file (``_open``).
+        sample_ids: the wanted samples (any iterable; each id is compared as
+            text, so ``102`` finds the sample the cache stores as ``"102"``).
+
+    Returns:
+        Row-group numbers in file order.  A group is listed when one wanted
+        name lies between the lowest and the highest ``sample_id`` its footer
+        entry records, or when the footer records none (nothing can be ruled
+        out then).  ``[]`` when no sample is wanted, the file has no row
+        group, or no group's name range covers a wanted name.
+
+    This only rules groups OUT, and only on proof: the footer's two names are
+    bounds of every name in the group, so a wanted sample outside them cannot
+    be inside.  A listed group may still hold no wanted row (two samples
+    sharing a group, with a wanted name sorting between them); the caller's
+    per-row sample filter drops those rows as before.  So reading the listed
+    groups hands out exactly the rows a walk of the whole file hands out.
+
+    Raises ``ValueError`` when the file has no ``sample_id`` column.
+
+    Example: groups holding s1 | s1 | s2 and s4 | s3 | s5, in that order.
+    Wanted s1 -> ``[0, 1]``; wanted s3 -> ``[2, 3]`` (s3 sorts between s2 and
+    s4, so group 2 cannot be ruled out); wanted s9 -> ``[]``.
+    """
+    # Names are compared as UTF-8 bytes, lowest byte value first (how Python
+    # orders bytes).  The comparison must order names the way the file's
+    # writer did when it recorded each group's lowest and highest name, or a
+    # wanted sample inside a shared group could look as if it were outside.
+    # The tests check that on a file where accented, Greek and CJK names
+    # share groups with plain ones.
+    wanted = sorted({str(sample_id).encode("utf-8") for sample_id in sample_ids})
+    metadata = reader.metadata
+    if not wanted or metadata.num_row_groups == 0:
+        return []
+    column_names = reader.schema.names
+    if "sample_id" not in column_names:
+        raise ValueError(
+            f"cache file without a sample_id column (columns: {column_names})"
+        )
+    column = column_names.index("sample_id")
+    holding = []
+    for number in range(metadata.num_row_groups):
+        statistics = metadata.row_group(number).column(column).statistics
+        if statistics is None or not statistics.has_min_max:
+            # The footer says nothing about this group's names: keep it.
+            holding.append(number)
+            continue
+        lowest, highest = _as_bytes(statistics.min), _as_bytes(statistics.max)
+        # The first wanted name that is not below the group's lowest name; the
+        # group can hold a wanted sample only if that name is not above its
+        # highest one.  (wanted is sorted, so one binary search per group.)
+        at = bisect.bisect_left(wanted, lowest)
+        if at < len(wanted) and wanted[at] <= highest:
+            holding.append(number)
+    return holding
+
+
 _VIEW_KEYS = {"sites", "sample_ids", "columns", "labels"}
 _LABEL_FORMS = ("text", "category")
 
@@ -234,8 +308,13 @@ def iter_cache_views(cache_dir, mag_id, timepoint, views):
 
     The file is decoded once, with the union of the readings' columns.  A
     reading whose ``sites`` is an EMPTY frame can never match; when no reading
-    can match, no row is read at all.  A missing cache file raises
-    FileNotFoundError naming it in every case, also when nothing would be read.
+    can match, no row is read at all.  When EVERY reading names its samples,
+    only the row groups that can hold one of those samples are opened
+    (``row_groups_holding``; a file is written one sample after the other, so
+    one mouse's rows are a sliver of it); as soon as one reading wants every
+    sample, every row group is read.  Either way the frames hold the same
+    rows.  A missing cache file raises FileNotFoundError naming it in every
+    case, also when nothing would be read.
 
     Example: ``{"coverage": {"sample_ids": paired, "columns":
     ["total_coverage"]}, "candidates": {"sites": sites, "columns": ["A", "T"]}}``
@@ -249,6 +328,9 @@ def iter_cache_views(cache_dir, mag_id, timepoint, views):
     # strings), the reading's columns as a set.
     plans = {}
     read_columns: list[str] | None = list(KEYS)
+    # Every sample some reading asks for; None as soon as one reading wants
+    # every sample (then no row group can be skipped).
+    wanted_samples: set[str] | None = set()
     for name, view in views.items():
         unknown = set(view) - _VIEW_KEYS
         if unknown:
@@ -275,13 +357,27 @@ def iter_cache_views(cache_dir, mag_id, timepoint, views):
         )
         wanted_columns = None if columns is None else set(KEYS) | set(columns)
         plans[name] = (matcher, keep_samples, wanted_columns, label_form)
+        if sample_ids is None:
+            wanted_samples = None
+        elif wanted_samples is not None:
+            wanted_samples.update(str(s) for s in sample_ids)
         if wanted_columns is None:
             read_columns = None  # some reading wants every column
         elif read_columns is not None:
             read_columns += [c for c in columns if c not in read_columns]
     if not plans:
         return
-    for batch in reader.iter_batches(batch_size=BATCH_ROWS, columns=read_columns):
+    # None = every row group.  With every reading naming its samples, only the
+    # groups that can hold one of them; the per-row sample filter below stays,
+    # so a group kept "just in case" costs time and never a wrong row.
+    row_groups = None
+    if wanted_samples is not None:
+        row_groups = row_groups_holding(reader, wanted_samples)
+        if not row_groups:
+            return  # no group can hold a wanted sample: nothing to read
+    for batch in reader.iter_batches(
+        batch_size=BATCH_ROWS, row_groups=row_groups, columns=read_columns
+    ):
         got = {}
         for name, (matcher, keep_samples, wanted_columns, label_form) in plans.items():
             mask = np.ones(batch.num_rows, dtype=bool)
