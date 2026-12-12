@@ -93,6 +93,8 @@ analysis:
                                    # (alleleflux-baseline-presence; one job per timepoints-groups comparison, after the statistics)
   baseline_presence:
     summary: "two_sample_paired"   # p_value_summary family: two_sample_paired | two_sample_unpaired | single_sample | lmm | lmm_across_time
+                                   # NOT cmh / cmh_across_time: CMH gives one p-value per site, not per base,
+                                   # so this step cannot tell which allele to look for at baseline
     test_type: "two_sample_paired_tTest"   # row filter, spelled as the summary file does (e.g. LMM_abs)
     threshold_column: "q_value"    # q_value (BH) or min_p_value
     threshold: 0.05

@@ -163,6 +163,30 @@ sample) one of four statuses:
 The presence rule is the same one pairwise ANI uses, so the two agree by
 construction; the workflow passes the same `min_cov`, `min_freq` and `fdr`.
 
+:::{warning}
+**CMH results cannot feed this step.**  `summary` takes one of
+`two_sample_paired`, `two_sample_unpaired`, `single_sample`, `lmm` or
+`lmm_across_time`.  The two CMH families (`cmh` and `cmh_across_time`) are
+not offered, and `alleleflux-baseline-presence --summary cmh` is rejected as
+an invalid choice.
+
+The reason is what each test reports.  The tests above give one p-value
+**per base** at a site (one for A, one for C, ...), so the step knows which
+base is the significant one and can then ask "was *that* base already there
+at baseline?".  CMH gives **one p-value for the whole site**: it says the
+mix of bases differs, never which base drove it.  With no named base there
+is nothing to look up in the baseline samples.
+
+Example: at a site with A at 60 % and G at 40 %, a paired t-test reports
+p(A) and p(G) separately; CMH reports a single p for the site.
+
+To use baseline presence in a run whose main test is CMH, also switch on one
+of the per-base tests (`use_significance_tests` or `use_lmm`) and point
+`summary` / `test_type` at it.  The workflow does not check `summary` while
+the config is read; it is the `alleleflux-baseline-presence` command that
+refuses a CMH family, so check the value before a long run.
+:::
+
 ### Which samples are the baseline (`baseline_scope`)
 
 "Absent at baseline" is only meaningful once you say *which* earlier samples

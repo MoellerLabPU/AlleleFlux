@@ -348,7 +348,7 @@ Settings for the strain-turnover branch (see the [Strain Turnover and Baseline P
 | `strain_turnover.vote_rule` | `majority` | When a checked key counts as replaced: `majority` (more than half its voters changed), `any` (at least one did) or `all` (every one did). |
 | `strain_turnover.tie` | `not_replaced` | With `vote_rule: majority`, what an exact half-and-half vote means: `not_replaced`, `replaced` or `unresolved`. |
 | `strain_turnover.replicate_rule` | `average` | When a replicate holds several subjects (e.g. a cage), how they become its one vote in the replicate block: `average` (the mean conANI / popANI of its subjects with a verdict is below the threshold), `any` (one changed subject is enough) or `majority` (more than half). |
-| `baseline_presence.summary` | `two_sample_paired` | Which `p_value_summary` family to annotate. |
+| `baseline_presence.summary` | `two_sample_paired` | Which `p_value_summary` family to annotate: `two_sample_paired`, `two_sample_unpaired`, `single_sample`, `lmm` or `lmm_across_time`. The CMH families (`cmh`, `cmh_across_time`) cannot be used: CMH reports one p-value per site, not one per base, so the step cannot tell which allele to look for at baseline. |
 | `baseline_presence.test_type` | required | Row filter, spelled as the summary file does (e.g. `two_sample_unpaired_tTest`, `LMM_abs`). |
 | `baseline_presence.threshold_column` | `q_value` | `q_value` (BH) or `min_p_value`. |
 | `baseline_presence.threshold` | 0.05 | Significance cutoff. |
