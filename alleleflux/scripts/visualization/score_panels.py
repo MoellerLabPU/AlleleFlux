@@ -43,7 +43,9 @@ TAXONOMY_COLUMNS = ["domain", "phylum", "class", "order", "family", "genus", "sp
 # family -> where each cell lives.  ``{group}`` is filled per parallelism group;
 # the between-group (divergence) file has no group in its name.  CMH's
 # divergence table carries the focus timepoint in its name (one file per focus),
-# and its summary rows are keyed by that timepoint (``timepoint_analyzed``).
+# and its summary rows are keyed by that timepoint (``timepoint_analyzed``) on
+# longitudinal data.  On single-timepoint data the CMH script writes an empty
+# ``timepoint_analyzed`` (nothing to tell apart), so the key is empty there.
 FAMILY_SPECS = {
     "ttest": {
         "within_stem": "single_sample",
@@ -114,6 +116,7 @@ class Cell:
         parallelism in one group      the group        ""
         divergence (any test)         ""               ""
         CMH divergence, one focus     ""               the focus timepoint
+        CMH divergence, single data   ""               ""
     """
 
     label: str  # column label, e.g. "treatment parallelism", "divergence (end)"
@@ -166,6 +169,17 @@ def resolve_family(
     whose file is missing keeps ``score_file=None``.  Returns None when no cell
     has a file, so the caller can skip the family with one log line.
 
+    The CMH divergence cell takes its LABEL from the timepoint in the score
+    table's file name.  Its summary KEY depends on the data type, because the CMH
+    script fills ``timepoint_analyzed`` only when a run has two timepoints:
+
+        data_type      file                      label              key timepoint
+        longitudinal   scores_cmh-..-MAGs-end    divergence (end)   "end"
+        single         scores_cmh-..-MAGs-end    divergence (end)   ""
+
+    Raises ValueError when single-timepoint data has more than one CMH score
+    table for the comparison: both would be read with the same empty key.
+
     Example: groups ["treatment", "control"], family "ttest" -> three cells
     labelled "treatment parallelism", "control parallelism", "divergence".
     """
@@ -210,6 +224,14 @@ def resolve_family(
                     timepoint_analyzed="",
                 )
             )
+        if data_type == "single" and len(focus_files) > 1:
+            # one timepoint -> one between-groups CMH table.  With two, both
+            # cells would look up the same summary row (empty timepoint) and
+            # show the same q-value under different labels.
+            raise ValueError(
+                f"{comparison}: single timepoint data has {len(focus_files)} CMH "
+                f"score tables, expected one: {[os.path.basename(f) for f in focus_files]}"
+            )
         for path in focus_files:
             focus = path[: -len(".tsv")].rsplit("-MAGs-", 1)[1]
             cells.append(
@@ -220,10 +242,13 @@ def resolve_family(
                     score_file=path,
                     score_column=spec["between_score"],
                     test_type="CMH",
-                    # between groups: no single group; the row's timepoint is
-                    # the focus this table was scored for
+                    # between groups: no single group.  Longitudinal: the
+                    # row's timepoint is the focus this table was scored for.
+                    # Single: the CMH script leaves the timepoint empty (CMH.py,
+                    # "one timepoint in the run -> both empty"), so the key
+                    # must be empty too or no summary row is found.
                     group_analyzed="",
-                    timepoint_analyzed=focus,
+                    timepoint_analyzed="" if data_type == "single" else focus,
                 )
             )
     else:

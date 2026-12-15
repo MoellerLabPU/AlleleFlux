@@ -259,6 +259,77 @@ class TestCmhTimepointCells(unittest.TestCase):
             load_family(self.fam, self.cs.drop(columns=["timepoint_analyzed"]), CMP)
 
 
+class TestCmhSingleTimepoint(unittest.TestCase):
+    """A run with ONE timepoint: the CMH script writes its between-groups rows
+    with an EMPTY ``timepoint_analyzed`` (there is no second timepoint to tell
+    apart), while the score table still carries the timepoint in its file name.
+
+    The cell must therefore be looked up with an empty timepoint.  Looked up by
+    the name in the file ("end"), it finds no summary row and the figure step
+    stops with "scored but no summary row" (seen on every single-timepoint run
+    with the CMH test on, 2026-12-15).
+
+    Genome M1: one score table ``...-MAGs-end.tsv`` (7 % of 100 sites), one
+    summary row ``("CMH", no group, no timepoint)`` with smallest q 0.5.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        _write_scores(
+            self.dir,
+            f"scores_cmh-{CMP}-MAGs-end.tsv",
+            [("M1", "P1", 7, 100)],
+            "score_CMH (%)",
+        )
+        # what the summary of a single-timepoint run holds: no group, no timepoint
+        self.cs = _cell_stats_with_timepoint([("CMH", None, None, "M1", 0.5)])
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def _single(self):
+        return resolve_family(
+            self.dir, CMP, ["treatment", "control"], "cmh", data_type="single"
+        )
+
+    def test_the_cell_key_has_no_timepoint(self):
+        fam = self._single()
+        # one timepoint has no within-group test: the divergence cell only
+        self.assertEqual([c.kind for c in fam.cells], ["divergence"])
+        cell = fam.cells[0]
+        self.assertEqual(
+            (cell.test_type, cell.group_analyzed, cell.timepoint_analyzed),
+            ("CMH", "", ""),
+        )
+        # the column label still names the timepoint the table was scored for
+        self.assertEqual(cell.label, "divergence (end)")
+
+    def test_the_smallest_q_is_read_from_the_row_without_a_timepoint(self):
+        data = load_family(self._single(), self.cs, CMP)
+        self.assertEqual(data.scores.loc["M1", "divergence (end)"], 7)
+        self.assertEqual(data.min_q.loc["M1", "divergence (end)"], 0.5)
+
+    def test_longitudinal_data_still_needs_the_timepoint(self):
+        # the same files read as a two-timepoint run: the row without a
+        # timepoint is NOT this cell's row, so the mismatch must still stop it
+        fam = resolve_family(self.dir, CMP, ["treatment", "control"], "cmh")
+        with self.assertRaisesRegex(ValueError, "score/summary mismatch"):
+            load_family(fam, self.cs, CMP)
+
+    def test_two_score_tables_for_one_timepoint_stop_the_step(self):
+        # a single-timepoint comparison has exactly one CMH score table; a
+        # second one could only be read with the same (empty) key, so both
+        # columns would silently show the same q-value
+        _write_scores(
+            self.dir,
+            f"scores_cmh-{CMP}-MAGs-pre.tsv",
+            [("M1", "P1", 3, 100)],
+            "score_CMH (%)",
+        )
+        with self.assertRaisesRegex(ValueError, "single timepoint"):
+            self._single()
+
+
 class TestLoadFamily(unittest.TestCase):
     """M1 in all three files; M2 only in the treatment file; M3 in the paired file with
     zero sites (the CMH-style 'insufficient data' row)."""
