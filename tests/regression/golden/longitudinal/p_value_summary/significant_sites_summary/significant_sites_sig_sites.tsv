@@ -1,223 +1,202 @@
 comparison	period	group_pair	test_type	group_analyzed	timepoint_analyzed	mag_id	contig	position	gene_id	q_value
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	23		1.5103469024389885e-18
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	47		4.1415167883883283e-23
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	69		1.8981937399694252e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	169		4.2738260300271467e-19
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	170		9.56533962396507e-22
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	184		2.97265744752418e-08
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	239		4.173127058025797e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	246		6.557672089702013e-23
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	244		5.0377220827078564e-18
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	250		1.7658187633319968e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	522		9.767864349458423e-19
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	541		9.27006681882692e-18
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	567		3.044896034157081e-22
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	623		1.0848600086315725e-11
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	916		4.300390358054518e-15
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	954		3.704593965524033e-13
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	1225		3.2907025832815525e-20
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	756	MAG_002.fa_contig1_gene1	4.1415167883883283e-23
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	772	MAG_002.fa_contig1_gene1	1.7490402413187582e-19
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	786	MAG_002.fa_contig1_gene1	3.843276774164117e-12
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	772	MAG_002.fa_contig1_gene1	1.749040241318758e-19
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	786	MAG_002.fa_contig1_gene1	3.8432767741641165e-12
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	816	MAG_002.fa_contig1_gene1	3.162967357436927e-13
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	853	MAG_002.fa_contig1_gene1	5.958937721032215e-23
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	1005	MAG_002.fa_contig1_gene2	2.094838967878184e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	1006	MAG_002.fa_contig1_gene2	3.905175372111235e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	1048	MAG_002.fa_contig1_gene2	5.119860295652571e-06
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	354	MAG_002.fa_contig1_gene3	2.1909736308857206e-21
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	1005	MAG_002.fa_contig1_gene2	2.0948389678781841e-16
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	1006	MAG_002.fa_contig1_gene2	3.905175372111234e-12
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	1048	MAG_002.fa_contig1_gene2	5.119860295652569e-06
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	354	MAG_002.fa_contig1_gene3	2.1909736308857203e-21
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	461	MAG_002.fa_contig1_gene3	5.984403125243376e-17
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	494	MAG_002.fa_contig1_gene3	1.3202116579229368e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	502	MAG_002.fa_contig1_gene3	3.9632039314619294e-13
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	502	MAG_002.fa_contig1_gene3	3.963203931461929e-13
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	519	MAG_002.fa_contig1_gene3	5.751255100908655e-22
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	281		1.9245575248569864e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	306		2.22923523454793e-14
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	23		1.5103469024389887e-18
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	47		4.1415167883883283e-23
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	69		1.8981937399694255e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	169		4.2738260300271467e-19
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	170		9.565339623965067e-22
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	184		2.97265744752418e-08
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	239		4.173127058025797e-16
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	244		5.037722082707855e-18
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	246		6.557672089702013e-23
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	250		1.7658187633319968e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	522		9.767864349458422e-19
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	541		9.27006681882692e-18
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	567		3.0448960341570815e-22
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	623		1.0848600086315726e-11
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	916		4.300390358054519e-15
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	954		3.704593965524032e-13
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig1	1225		3.2907025832815525e-20
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	394	MAG_002.fa_contig2_gene1	3.733662734894366e-23
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	445	MAG_002.fa_contig2_gene1	2.719292996522737e-07
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	445	MAG_002.fa_contig2_gene1	2.7192929965227363e-07
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	492	MAG_002.fa_contig2_gene1	6.947098061819907e-19
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	496	MAG_002.fa_contig2_gene1	4.0913984316945336e-14
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	502	MAG_002.fa_contig2_gene1	3.2907025832815525e-20
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	587	MAG_002.fa_contig2_gene2	1.48499743781265e-13
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	588	MAG_002.fa_contig2_gene2	9.468527923335689e-18
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	602	MAG_002.fa_contig2_gene2	1.0849675582654361e-17
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	609	MAG_002.fa_contig2_gene2	2.2618826814453568e-10
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	662	MAG_002.fa_contig2_gene2	5.947593582466561e-17
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	2.492368405225282e-21
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	713	MAG_002.fa_contig2_gene2	3.104764216263657e-09
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	722	MAG_002.fa_contig2_gene2	1.3098462952244647e-05
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	766	MAG_002.fa_contig2_gene2	1.1715773031368383e-14
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	816	MAG_002.fa_contig2_gene2	1.8489826247826755e-10
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	588	MAG_002.fa_contig2_gene2	9.468527923335687e-18
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	602	MAG_002.fa_contig2_gene2	1.084967558265436e-17
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	609	MAG_002.fa_contig2_gene2	2.261882681445357e-10
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	662	MAG_002.fa_contig2_gene2	5.947593582466562e-17
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	2.4923684052252815e-21
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	713	MAG_002.fa_contig2_gene2	3.1047642162636576e-09
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	722	MAG_002.fa_contig2_gene2	1.3098462952244649e-05
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	766	MAG_002.fa_contig2_gene2	1.1715773031368385e-14
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	816	MAG_002.fa_contig2_gene2	1.8489826247826753e-10
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	1.3092429957779393e-17
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	97	MAG_002.fa_contig2_gene3	8.709025519330858e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	129	MAG_002.fa_contig2_gene3	2.616183062257628e-14
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	186	MAG_002.fa_contig2_gene3	5.863659797203982e-21
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	55		4.660542310909854e-09
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	140		6.0402850065589e-17
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	148		1.067958406933392e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	167		7.703612659069453e-17
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	594		4.4827388906202484e-23
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	129	MAG_002.fa_contig2_gene3	2.6161830622576282e-14
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	186	MAG_002.fa_contig2_gene3	5.8636597972039796e-21
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	281		1.9245575248569864e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_002	MAG_002.fa_contig2	306		2.22923523454793e-14
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	6.557672089702013e-23
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	674	MAG_001.fa_contig1_gene1	2.1533619192678035e-10
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	716	MAG_001.fa_contig1_gene1	3.402134930009279e-07
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	716	MAG_001.fa_contig1_gene1	3.4021349300092784e-07
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	730	MAG_001.fa_contig1_gene1	3.070765017753562e-19
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	214	MAG_001.fa_contig1_gene2	3.566147712744807e-13
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	298	MAG_001.fa_contig1_gene2	2.0522117649898387e-09
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	311	MAG_001.fa_contig1_gene2	1.9842209017159064e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	376	MAG_001.fa_contig1_gene2	0.0004569341475299
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	420	MAG_001.fa_contig1_gene2	0.0001718897122824
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	376	MAG_001.fa_contig1_gene2	0.00045693414752998767
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	420	MAG_001.fa_contig1_gene2	0.00017188971228243493
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	454	MAG_001.fa_contig1_gene2	2.6125946337869868e-15
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	470	MAG_001.fa_contig1_gene2	3.4112944989713574e-08
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	470	MAG_001.fa_contig1_gene2	3.411294498971357e-08
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	496	MAG_001.fa_contig1_gene2	6.381249856622016e-10
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	551	MAG_001.fa_contig1_gene2	0.0120623220567843
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	814	MAG_001.fa_contig1_gene3	1.067958406933392e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	828	MAG_001.fa_contig1_gene3	7.138958639903853e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	2.576790309496757e-18
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	551	MAG_001.fa_contig1_gene2	0.012062322056786933
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	814	MAG_001.fa_contig1_gene3	1.0679584069333919e-12
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	828	MAG_001.fa_contig1_gene3	7.138958639903851e-12
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	2.5767903094967567e-18
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	875	MAG_001.fa_contig1_gene3	2.0361838427769498e-17
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	891	MAG_001.fa_contig1_gene3	4.4120806528084094e-14
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	891	MAG_001.fa_contig1_gene3	4.412080652808409e-14
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	923	MAG_001.fa_contig1_gene3	3.9338801388878196e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	962	MAG_001.fa_contig1_gene3	2.1347791651417796e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	18		1.0045500706524198e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	107		1.503509707845085e-11
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	115		3.644500279587833e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	196		3.1744986335575466e-11
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	208		3.4266146619864484e-22
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	240		1.559064570698105e-09
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	302		0.0003378962863549
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	304		2.179557856567764e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	344		2.06249931329315e-06
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	367		1.5124874143352817e-13
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	400		8.060058845949759e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	446		3.867293024459582e-05
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	693		4.789560579829154e-06
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	723		4.818894345794362e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1391		2.6564501547708785e-15
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1393		7.14879460918255e-14
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1728		5.442400680829998e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1763		8.585830407578677e-15
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1772		1.5103469024389885e-18
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1902		2.0425144261178452e-11
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	962	MAG_001.fa_contig1_gene3	2.1347791651417793e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	55		4.660542310909854e-09
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	140		6.0402850065589e-17
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	148		1.0679584069333919e-12
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	167		7.703612659069453e-17
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig1	594		4.4827388906202484e-23
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	729	MAG_001.fa_contig2_gene1	1.221521448337285e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	742	MAG_001.fa_contig2_gene1	4.972488557733266e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	742	MAG_001.fa_contig2_gene1	4.9724885577332665e-20
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	772	MAG_001.fa_contig2_gene1	7.300483554526823e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	828	MAG_001.fa_contig2_gene1	2.4103180536227294e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	875	MAG_001.fa_contig2_gene1	3.044896034157081e-22
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	828	MAG_001.fa_contig2_gene1	2.410318053622729e-12
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	875	MAG_001.fa_contig2_gene1	3.0448960341570815e-22
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	889	MAG_001.fa_contig2_gene1	2.07595498618172e-13
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	971	MAG_001.fa_contig2_gene1	1.609329230505122e-11
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1056	MAG_001.fa_contig2_gene1	1.6884071014140435e-07
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1439	MAG_001.fa_contig2_gene2	3.044896034157081e-22
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1056	MAG_001.fa_contig2_gene1	1.6884071014140432e-07
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1439	MAG_001.fa_contig2_gene2	3.0448960341570815e-22
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1444	MAG_001.fa_contig2_gene2	1.5913688333875596e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	3.66626971209604e-24
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1484	MAG_001.fa_contig2_gene2	1.7623665953884852e-19
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1491	MAG_001.fa_contig2_gene2	2.753567514818997e-15
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1510	MAG_001.fa_contig2_gene2	2.563940507764952e-19
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	3.6662697120960404e-24
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1484	MAG_001.fa_contig2_gene2	1.762366595388485e-19
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1491	MAG_001.fa_contig2_gene2	2.7535675148189966e-15
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1510	MAG_001.fa_contig2_gene2	2.5639405077649513e-19
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1537	MAG_001.fa_contig2_gene2	3.660659721909283e-06
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1652	MAG_001.fa_contig2_gene2	1.3876573226978592e-05
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1172	MAG_001.fa_contig2_gene3	2.0484957235655928e-19
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1180	MAG_001.fa_contig2_gene3	1.697312930942615e-09
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1217	MAG_001.fa_contig2_gene3	1.6983471613076433e-12
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1180	MAG_001.fa_contig2_gene3	1.6973129309426151e-09
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1217	MAG_001.fa_contig2_gene3	1.698347161307643e-12
 pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1286	MAG_001.fa_contig2_gene3	2.9412339574849884e-07
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1333	MAG_001.fa_contig2_gene3	1.3504403656650393e-11
-pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1335	MAG_001.fa_contig2_gene3	2.0564746372708166e-13
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	23		1.0266006879868e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	47		8.926414160190964e-21
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	69		2.765252732830909e-18
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	169		1.22916864996783e-22
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	170		1.8771286006280941e-13
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	184		1.365446147951845e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	239		2.941744965543828e-07
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	244		1.0390043094479668e-22
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	246		1.5664165165328246e-23
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	250		2.426235796421836e-13
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	522		2.373721231916625e-28
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	541		5.894065565360285e-23
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	567		5.3836020041992923e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	623		1.3221645171484424e-25
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	916		1.3165779950254622e-14
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	954		6.956230952640139e-08
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	1225		3.131283091012913e-27
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	756	MAG_002.fa_contig1_gene1	3.315460459982042e-10
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1333	MAG_001.fa_contig2_gene3	1.3504403656650391e-11
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1335	MAG_001.fa_contig2_gene3	2.0564746372708163e-13
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	18		1.0045500706524195e-16
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	107		1.503509707845085e-11
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	115		3.644500279587833e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	196		3.174498633557547e-11
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	208		3.426614661986448e-22
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	240		1.559064570698105e-09
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	302		0.0003378962863549366
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	304		2.1795578565677636e-12
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	344		2.06249931329315e-06
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	367		1.5124874143352817e-13
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	400		8.06005884594976e-16
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	446		3.867293024459582e-05
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	693		4.789560579829154e-06
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	723		4.8188943457943626e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1391		2.656450154770878e-15
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1393		7.148794609182549e-14
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1728		5.442400680829998e-12
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1763		8.585830407578676e-15
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1772		1.5103469024389887e-18
+pre_post-treatment_control	pre_post	treatment_control	CMH		post	MAG_001	MAG_001.fa_contig2	1902		2.0425144261178455e-11
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	756	MAG_002.fa_contig1_gene1	3.3154604599820426e-10
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	772	MAG_002.fa_contig1_gene1	1.22916864996783e-22
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	786	MAG_002.fa_contig1_gene1	8.532093832739964e-13
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	816	MAG_002.fa_contig1_gene1	2.289154517376753e-18
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	853	MAG_002.fa_contig1_gene1	2.4947194826751814e-21
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	1005	MAG_002.fa_contig1_gene2	1.5642400255506886e-13
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	1006	MAG_002.fa_contig1_gene2	2.879593612239198e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	1005	MAG_002.fa_contig1_gene2	1.5642400255506884e-13
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	1006	MAG_002.fa_contig1_gene2	2.879593612239197e-20
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	1048	MAG_002.fa_contig1_gene2	4.7463995080499095e-08
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	354	MAG_002.fa_contig1_gene3	1.7768200205416542e-20
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	461	MAG_002.fa_contig1_gene3	4.0321521465008506e-17
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	494	MAG_002.fa_contig1_gene3	4.952653987342873e-11
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	502	MAG_002.fa_contig1_gene3	2.024099408935272e-21
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	502	MAG_002.fa_contig1_gene3	2.0240994089352717e-21
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	519	MAG_002.fa_contig1_gene3	2.8428659955842257e-24
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	281		2.3003613664822686e-17
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	306		5.1484618711657003e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	394	MAG_002.fa_contig2_gene1	1.2832247229054116e-14
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	445	MAG_002.fa_contig2_gene1	6.312063060006295e-13
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	23		1.0266006879868e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	47		8.926414160190964e-21
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	69		2.765252732830909e-18
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	169		1.22916864996783e-22
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	170		1.877128600628094e-13
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	184		1.365446147951845e-12
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	239		2.941744965543828e-07
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	244		1.0390043094479668e-22
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	246		1.5664165165328246e-23
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	250		2.4262357964218357e-13
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	522		2.373721231916625e-28
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	541		5.894065565360285e-23
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	567		5.383602004199292e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	623		1.3221645171484426e-25
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	916		1.3165779950254624e-14
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	954		6.956230952640138e-08
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig1	1225		3.1312830910129132e-27
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	394	MAG_002.fa_contig2_gene1	1.2832247229054118e-14
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	445	MAG_002.fa_contig2_gene1	6.312063060006294e-13
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	492	MAG_002.fa_contig2_gene1	1.3084150021253749e-15
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	496	MAG_002.fa_contig2_gene1	3.3541083477859353e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	496	MAG_002.fa_contig2_gene1	3.354108347785935e-20
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	502	MAG_002.fa_contig2_gene1	1.3039712754210442e-16
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	587	MAG_002.fa_contig2_gene2	6.629072343350337e-07
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	588	MAG_002.fa_contig2_gene2	5.1484618711657003e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	588	MAG_002.fa_contig2_gene2	5.1484618711657e-20
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	602	MAG_002.fa_contig2_gene2	1.402615877460987e-19
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	609	MAG_002.fa_contig2_gene2	1.551557197396568e-10
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	662	MAG_002.fa_contig2_gene2	5.1484618711657003e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	1.3097533699182397e-19
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	713	MAG_002.fa_contig2_gene2	6.889375178548962e-10
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	722	MAG_002.fa_contig2_gene2	2.732168099107053e-08
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	766	MAG_002.fa_contig2_gene2	1.709797508830962e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	816	MAG_002.fa_contig2_gene2	9.786254310175905e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	9.839340921800312e-30
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	97	MAG_002.fa_contig2_gene3	2.6620056039099267e-09
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	129	MAG_002.fa_contig2_gene3	3.2870656730891226e-17
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	186	MAG_002.fa_contig2_gene3	1.8209230047365168e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	55		4.9271845699296936e-14
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	140		6.313846866764507e-17
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	148		4.9767781461665655e-14
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	167		1.5263526677754717e-21
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	594		6.524077419121497e-25
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	597		2.913968481414894e-08
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	5.7337602491671294e-30
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	662	MAG_002.fa_contig2_gene2	5.1484618711657e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	1.3097533699182395e-19
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	713	MAG_002.fa_contig2_gene2	6.889375178548963e-10
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	722	MAG_002.fa_contig2_gene2	2.7321680991070535e-08
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	766	MAG_002.fa_contig2_gene2	1.7097975088309617e-12
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	816	MAG_002.fa_contig2_gene2	9.786254310175903e-16
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	9.83934092180031e-30
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	97	MAG_002.fa_contig2_gene3	2.6620056039099262e-09
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	129	MAG_002.fa_contig2_gene3	3.287065673089123e-17
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	186	MAG_002.fa_contig2_gene3	1.8209230047365166e-16
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	281		2.3003613664822683e-17
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_002	MAG_002.fa_contig2	306		5.1484618711657e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	5.73376024916713e-30
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	674	MAG_001.fa_contig1_gene1	3.468840489605981e-11
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	716	MAG_001.fa_contig1_gene1	8.290234011942111e-09
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	730	MAG_001.fa_contig1_gene1	1.9474396089439046e-13
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	214	MAG_001.fa_contig1_gene2	5.850255312797809e-13
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	298	MAG_001.fa_contig1_gene2	2.907154620765065e-05
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	730	MAG_001.fa_contig1_gene1	1.9474396089439043e-13
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	214	MAG_001.fa_contig1_gene2	5.850255312797808e-13
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	298	MAG_001.fa_contig1_gene2	2.9071546207650652e-05
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	311	MAG_001.fa_contig1_gene2	5.894065565360285e-23
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	376	MAG_001.fa_contig1_gene2	0.0006200308578615
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	376	MAG_001.fa_contig1_gene2	0.0006200308578615815
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	420	MAG_001.fa_contig1_gene2	0.0007928882779061
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	454	MAG_001.fa_contig1_gene2	4.116226763691433e-21
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	454	MAG_001.fa_contig1_gene2	4.116226763691432e-21
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	470	MAG_001.fa_contig1_gene2	9.695024193170872e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	496	MAG_001.fa_contig1_gene2	4.1802227284439645e-10
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	496	MAG_001.fa_contig1_gene2	4.180222728443965e-10
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	814	MAG_001.fa_contig1_gene3	3.9804010174573576e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	828	MAG_001.fa_contig1_gene3	8.092946721328915e-17
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	828	MAG_001.fa_contig1_gene3	8.092946721328913e-17
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	2.980572709607386e-26
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	875	MAG_001.fa_contig1_gene3	1.1220928267652343e-10
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	891	MAG_001.fa_contig1_gene3	4.1142721019723626e-13
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	923	MAG_001.fa_contig1_gene3	5.9549301295371975e-06
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	962	MAG_001.fa_contig1_gene3	5.3023499530088315e-21
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	18		5.6293379403441945e-21
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	107		2.2299304290823723e-14
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	115		1.6590702311909457e-12
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	196		1.68688019935538e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	208		1.848699132659849e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	240		2.008983600792025e-13
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	302		1.550623440532375e-07
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	304		1.4170732704203158e-21
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	344		1.2471660745439026e-07
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	367		1.7459830441893562e-10
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	400		3.849841832639039e-09
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	446		2.5112501028808477e-10
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	693		1.9888262994816122e-09
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	723		1.7220123254916646e-25
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1391		2.455237198506905e-15
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1393		4.950111533726544e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1728		4.732595556658882e-10
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1758		8.065674501742521e-22
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1763		1.0266006879868e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1772		2.173262112201218e-24
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1902		6.863988855865445e-13
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	923	MAG_001.fa_contig1_gene3	5.954930129537196e-06
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	962	MAG_001.fa_contig1_gene3	5.302349953008832e-21
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	55		4.9271845699296936e-14
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	140		6.313846866764506e-17
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	148		4.9767781461665655e-14
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	167		1.5263526677754717e-21
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	594		6.524077419121498e-25
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig1	597		2.9139684814148945e-08
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	729	MAG_001.fa_contig2_gene1	1.0439148237043136e-10
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	742	MAG_001.fa_contig2_gene1	2.760353468202836e-20
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	772	MAG_001.fa_contig2_gene1	8.846845154063146e-10
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	828	MAG_001.fa_contig2_gene1	6.653789739588452e-10
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	742	MAG_001.fa_contig2_gene1	2.7603534682028357e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	772	MAG_001.fa_contig2_gene1	8.846845154063147e-10
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	828	MAG_001.fa_contig2_gene1	6.65378973958845e-10
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	875	MAG_001.fa_contig2_gene1	1.0109306801881866e-08
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	889	MAG_001.fa_contig2_gene1	3.0307085430818856e-08
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	971	MAG_001.fa_contig2_gene1	3.0079763661651827e-20
@@ -226,112 +205,133 @@ pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment	
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1444	MAG_001.fa_contig2_gene2	3.3861467336862716e-29
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	2.1281112249604533e-25
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1484	MAG_001.fa_contig2_gene2	6.931676849452789e-14
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1491	MAG_001.fa_contig2_gene2	1.7686223570009801e-10
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1510	MAG_001.fa_contig2_gene2	1.2572798642521286e-11
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1491	MAG_001.fa_contig2_gene2	1.76862235700098e-10
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1510	MAG_001.fa_contig2_gene2	1.2572798642521284e-11
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1537	MAG_001.fa_contig2_gene2	2.021787382360469e-16
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1613	MAG_001.fa_contig2_gene2	2.9544657449630516e-10
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1613	MAG_001.fa_contig2_gene2	2.954465744963052e-10
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1652	MAG_001.fa_contig2_gene2	3.3860451487215775e-08
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1172	MAG_001.fa_contig2_gene3	6.416013177937985e-26
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1180	MAG_001.fa_contig2_gene3	1.0405509500141856e-17
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1217	MAG_001.fa_contig2_gene3	1.0829674195571304e-17
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1286	MAG_001.fa_contig2_gene3	6.706173584310491e-17
-pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1333	MAG_001.fa_contig2_gene3	2.878520900346877e-08
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1333	MAG_001.fa_contig2_gene3	2.8785209003468775e-08
 pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1335	MAG_001.fa_contig2_gene3	2.7978930540000286e-10
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	2.7871170840456497e-06
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	0.0003537246082202
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1439	MAG_001.fa_contig2_gene2	0.0011933168697067
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1444	MAG_001.fa_contig2_gene2	7.67925109936099e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	2.2524983866276437e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1172	MAG_001.fa_contig2_gene3	0.0001755660886568
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	723		0.0003508134926793
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1102		0.0293251545511919
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1772		0.0005283010355604
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1800		0.0029212121769994
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	2.7871170840456497e-06
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig1	846	MAG_001.fa_contig1_gene3	0.0289655722317499
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	0.0003537246082202
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig1	975		0.0430454848747542
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	1439	MAG_001.fa_contig2_gene2	0.0011933168697067
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	1444	MAG_001.fa_contig2_gene2	9.439914384371484e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	2.2524983866276437e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	1172	MAG_001.fa_contig2_gene3	0.0001755660886568
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	226		0.0310232116117003
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	723		0.0003508134926793
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	1772		0.0005283010355604
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig1	853	MAG_002.fa_contig1_gene1	0.0003573530614093
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig1	271	MAG_002.fa_contig1_gene3	0.0210328304776584
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig1	519	MAG_002.fa_contig1_gene3	0.0001755660886568
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig1	169		8.814628407994614e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig1	522		0.0002477766146064
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig1	541		7.67925109936099e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig2	502	MAG_002.fa_contig2_gene1	0.0003573530614093
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	0.0003850535164772
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	7.67925109936099e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig2	189	MAG_002.fa_contig2_gene3	0.043411028838227
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig1	853	MAG_002.fa_contig1_gene1	0.0003743470212675
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig1	990	MAG_002.fa_contig1_gene2	0.0470004174871553
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig1	519	MAG_002.fa_contig1_gene3	0.0001755660886568
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig1	169		9.439914384371484e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig1	522		0.0002477766146064
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig1	541		9.439914384371484e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig2	502	MAG_002.fa_contig2_gene1	0.0005013531480096
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig2	614	MAG_002.fa_contig2_gene2	0.0190941610963074
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	0.0003743470212675
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig2	758	MAG_002.fa_contig2_gene2	0.0190941610963074
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	9.439914384371484e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig2	189	MAG_002.fa_contig2_gene3	0.0413438369887876
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	2.789867347598093e-06
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	0.0001299620249483
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig2	1439	MAG_001.fa_contig2_gene2	0.0012055473648254
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig2	1444	MAG_001.fa_contig2_gene2	7.686828809149189e-05
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	2.25472110064642e-05
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig2	1172	MAG_001.fa_contig2_gene3	0.0001299620249483
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig2	723		0.0002314243122786
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig2	1772		0.0005288223509695
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig1	853	MAG_002.fa_contig1_gene1	0.000332155282882
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig1	519	MAG_002.fa_contig1_gene3	8.469051852643788e-05
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig1	169		0.0001110811444162
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig1	522		0.0001299620249483
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig1	541		7.686828809149189e-05
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig2	462	MAG_002.fa_contig2_gene1	0.0419521446083578
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig2	502	MAG_002.fa_contig2_gene1	0.0001149203057393
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	0.0002676530452536
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	3.7428439836965706e-05
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	control		MAG_001	MAG_001.fa_contig2	1504	MAG_001.fa_contig2_gene2	0.010132138762033
-pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	control		MAG_001	MAG_001.fa_contig2	528		0.010132138762033
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig1	853	MAG_002.fa_contig1_gene1	0.0002903493623951
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig1	519	MAG_002.fa_contig1_gene3	3.303188921046031e-09
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig1	169		7.971438457767119e-09
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig1	522		2.0953255163046736e-08
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig1	541		3.1996879580670794e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig2	400	MAG_002.fa_contig2_gene1	0.0467896002018091
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig2	502	MAG_002.fa_contig2_gene1	2.7824131803209773e-07
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	1.2415902180689254e-06
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	2.1800384597384612e-09
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig1	853	MAG_002.fa_contig1_gene1	0.0002903493623951
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig1	519	MAG_002.fa_contig1_gene3	3.303188921046031e-09
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig1	169		7.971438457767119e-09
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig1	522		2.0953255163046736e-08
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig1	541		3.1996879580670794e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig2	502	MAG_002.fa_contig2_gene1	2.98061443746722e-07
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	1.2847275363189804e-06
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	2.2487979335043834e-09
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	3.981595834350928e-07
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	1.9546782525161195e-07
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig2	1439	MAG_001.fa_contig2_gene2	8.6311884785879e-05
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig2	1444	MAG_001.fa_contig2_gene2	3.5986774932591014e-06
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	4.0954516120502615e-06
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig2	1172	MAG_001.fa_contig2_gene3	0.0001003234792324
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig2	723		1.3547053240314334e-06
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig2	1772		0.0001277868826601
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	3.981595834350928e-07
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	1.9546782525161195e-07
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig1	171		0.0453631408330164
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	1439	MAG_001.fa_contig2_gene2	0.0001376089825513
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	1444	MAG_001.fa_contig2_gene2	3.6231166687842064e-06
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	4.0954516120502615e-06
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	1479	MAG_001.fa_contig2_gene2	0.0108618296167991
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	1172	MAG_001.fa_contig2_gene3	0.0001080406699426
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	226		0.020516054756606
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	723		1.3547053240314334e-06
-pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	1772		0.0001851380719189
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	18		5.629337940344193e-21
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	107		2.229930429082372e-14
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	115		1.6590702311909453e-12
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	196		1.68688019935538e-16
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	208		1.8486991326598488e-16
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	240		2.008983600792025e-13
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	302		1.550623440532375e-07
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	304		1.417073270420316e-21
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	344		1.2471660745439024e-07
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	367		1.7459830441893565e-10
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	400		3.849841832639039e-09
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	446		2.511250102880848e-10
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	693		1.988826299481612e-09
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	723		1.7220123254916646e-25
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1391		2.455237198506905e-15
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1393		4.950111533726544e-16
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1728		4.732595556658883e-10
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1758		8.065674501742521e-22
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1763		1.0266006879868e-20
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1772		2.173262112201218e-24
+pre_post-treatment_control	pre_post	treatment_control	CMH_across_time	treatment		MAG_001	MAG_001.fa_contig2	1902		6.863988855865444e-13
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	2.7898673475980883e-06
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	0.00012996202494832304
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig2	1439	MAG_001.fa_contig2_gene2	0.0012055473648254545
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig2	1444	MAG_001.fa_contig2_gene2	7.686828809149196e-05
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	2.2547211006464135e-05
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig2	1172	MAG_001.fa_contig2_gene3	0.00012996202494832304
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig2	723		0.00023142431227864672
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_001	MAG_001.fa_contig2	1772		0.0005288223509695242
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig1	853	MAG_002.fa_contig1_gene1	0.0003321552828820592
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig1	519	MAG_002.fa_contig1_gene3	8.469051852643781e-05
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig1	169		0.00011108114441630014
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig1	522		0.00012996202494832304
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig1	541		7.686828809149196e-05
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig2	462	MAG_002.fa_contig2_gene1	0.04195214460838128
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig2	502	MAG_002.fa_contig2_gene1	0.00011492030573931401
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	0.00026765304525368
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	treatment		MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	3.74284398369656e-05
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	control		MAG_001	MAG_001.fa_contig2	1504	MAG_001.fa_contig2_gene2	0.010132138762033055
+pre_post-treatment_control	pre_post	treatment_control	single_sample_tTest	control		MAG_001	MAG_001.fa_contig2	528		0.010132138762033055
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	2.787117084045645e-06
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	0.00035372460822024335
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1439	MAG_001.fa_contig2_gene2	0.0011933168697067316
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1444	MAG_001.fa_contig2_gene2	7.679251099360997e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	2.2524983866276372e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1172	MAG_001.fa_contig2_gene3	0.00017556608865682647
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	723		0.000350813492679382
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1102		0.02932515455121327
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1772		0.0005283010355604454
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_001	MAG_001.fa_contig2	1800		0.002921212176999429
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	2.787117084045645e-06
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig1	846	MAG_001.fa_contig1_gene3	0.028965572231752404
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	0.00035372460822024335
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig1	975		0.04304548487477555
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	1439	MAG_001.fa_contig2_gene2	0.0011933168697067316
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	1444	MAG_001.fa_contig2_gene2	9.439914384371491e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	2.2524983866276372e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	1172	MAG_001.fa_contig2_gene3	0.00017556608865682647
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	226		0.03102321161170414
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	723		0.000350813492679382
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_001	MAG_001.fa_contig2	1772		0.0005283010355604454
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig1	853	MAG_002.fa_contig1_gene1	0.0003573530614093593
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig1	271	MAG_002.fa_contig1_gene3	0.021032830477658408
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig1	519	MAG_002.fa_contig1_gene3	0.00017556608865682647
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig1	169		8.814628407994627e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig1	522		0.0002477766146064729
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig1	541		7.679251099360997e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig2	502	MAG_002.fa_contig2_gene1	0.0003573530614093593
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	0.000385053516477229
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	7.679251099360997e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest			MAG_002	MAG_002.fa_contig2	189	MAG_002.fa_contig2_gene3	0.0434110288382312
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig1	853	MAG_002.fa_contig1_gene1	0.00037434702126757074
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig1	990	MAG_002.fa_contig1_gene2	0.04700041748716105
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig1	519	MAG_002.fa_contig1_gene3	0.00017556608865682647
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig1	169		9.439914384371491e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig1	522		0.0002477766146064729
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig1	541		9.439914384371491e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig2	502	MAG_002.fa_contig2_gene1	0.000501353148009661
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig2	614	MAG_002.fa_contig2_gene2	0.019094161096307447
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	0.00037434702126757074
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig2	758	MAG_002.fa_contig2_gene2	0.019094161096307447
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	9.439914384371491e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_paired_tTest_abs			MAG_002	MAG_002.fa_contig2	189	MAG_002.fa_contig2_gene3	0.04134383698879161
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig1	853	MAG_002.fa_contig1_gene1	0.0002903493623951044
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig1	519	MAG_002.fa_contig1_gene3	3.3031889210460416e-09
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig1	169		7.97143845776712e-09
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig1	522		2.0953255163046713e-08
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig1	541		3.199687958067082e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig2	400	MAG_002.fa_contig2_gene1	0.04678960020183387
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig2	502	MAG_002.fa_contig2_gene1	2.782413180320983e-07
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	1.241590218068924e-06
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	2.180038459738469e-09
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig1	853	MAG_002.fa_contig1_gene1	0.0002903493623951044
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig1	519	MAG_002.fa_contig1_gene3	3.3031889210460416e-09
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig1	169		7.97143845776712e-09
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig1	522		2.0953255163046713e-08
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig1	541		3.199687958067082e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig2	502	MAG_002.fa_contig2_gene1	2.980614437467231e-07
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig2	667	MAG_002.fa_contig2_gene2	1.2847275363189745e-06
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_002	MAG_002.fa_contig2	56	MAG_002.fa_contig2_gene3	2.248797933504382e-09
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	3.9815958343509217e-07
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	1.9546782525160972e-07
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig2	1439	MAG_001.fa_contig2_gene2	8.631188478587889e-05
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig2	1444	MAG_001.fa_contig2_gene2	3.5986774932590967e-06
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	4.09545161205025e-06
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig2	1172	MAG_001.fa_contig2_gene3	0.00010032347923247226
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig2	723		1.3547053240314327e-06
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest			MAG_001	MAG_001.fa_contig2	1772		0.00012778688266017448
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig1	641	MAG_001.fa_contig1_gene1	3.9815958343509217e-07
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig1	850	MAG_001.fa_contig1_gene3	1.9546782525160972e-07
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig1	171		0.04536314083303446
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	1439	MAG_001.fa_contig2_gene2	0.0001376089825513851
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	1444	MAG_001.fa_contig2_gene2	3.6231166687841954e-06
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	1472	MAG_001.fa_contig2_gene2	4.09545161205025e-06
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	1479	MAG_001.fa_contig2_gene2	0.010861829616799108
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	1172	MAG_001.fa_contig2_gene3	0.00010804066994266244
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	226		0.0205160547566061
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	723		1.3547053240314327e-06
+pre_post-treatment_control	pre_post	treatment_control	two_sample_unpaired_tTest_abs			MAG_001	MAG_001.fa_contig2	1772		0.0001851380719189632

@@ -169,6 +169,30 @@ Do not refresh to make a red run green when you do not know why it is red.
 The planted-fact tests are the tie-breaker: if they fail, the outputs are
 wrong, not merely different.
 
+**Which environment the golden comes from.**  The golden is captured in a
+freshly built environment (`conda env create -f environment.yml`), because no
+dependency carries a version cap and that is what CI and a new user get.
+Refresh it there, not in an environment built months ago.  An older
+environment can fail the comparison on text alone while every number agrees.
+The known case (2026-12-15, scipy 1.15 against 1.18):
+
+    two groups with identical constant values, Mann-Whitney test
+
+    scipy 1.15   returns p = 1 itself        notes: (nothing)
+    scipy 1.18   returns no p-value, the     notes: "... (Mann-Whitney): test returned
+                 flat rule fills in p = 1            no p-value; nothing changed, p-value set to 1"
+
+Same p-value, different `notes` text, in 89 rows of three two-sample-unpaired
+tables.  If your run fails only on such `notes`, rebuild your environment.
+
+**Two runs are not identical to the last digit.**  Results come back from
+parallel workers in a varying order, so two runs of the same code differ in
+the far decimals (about 1e-13, far inside the comparator's 1e-9) and in the
+column order of the outlier-gene tables.  To compare two versions of the code
+exactly, run both with `resources.threads_per_job: 1` and `PYTHONHASHSEED=0`:
+two runs of the same code are then equal to the last digit, so any difference
+left is the code's.
+
 The golden is about 22 MB on disk and about 6 MB in git; half of it is the
 per-position `p_value_summary` tables.
 
