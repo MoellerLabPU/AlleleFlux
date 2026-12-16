@@ -5,6 +5,7 @@ import pytest
 
 from alleleflux.scripts.evolution.dnds_from_timepoints import load_sample_counts
 from tests.utilities.test_cache_io import write_cache
+from tests.text_columns import is_plain_text
 
 
 @pytest.fixture
@@ -26,7 +27,7 @@ def cache(tmp_path):
 def test_one_sample_one_timepoint_with_the_reconstruction_columns(cache):
     df = load_sample_counts(cache, "MAG_A", "pre", "s1_pre")
     # the reference base rides along as plain str: dN/dS's sanity check reads it
-    assert df["ref_base"].tolist() == ["A", "A"] and df["ref_base"].dtype == object
+    assert df["ref_base"].tolist() == ["A", "A"] and is_plain_text(df["ref_base"])
     assert list(df.columns) == [
         "contig",
         "position",

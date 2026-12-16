@@ -11,6 +11,7 @@ import multiprocessing
 import os
 import re
 import signal
+import sys
 import threading
 import time
 import warnings
@@ -185,6 +186,33 @@ def test_each_worker_runs_the_start_up_function():
     with WorkerPool(processes=2, initializer=_remember, initargs=("hello",)) as pool:
         got = set(pool.imap_unordered(_recall, range(6)))
     assert got == {"hello"}
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="workers are copies of the parent on Linux only"
+)
+def test_on_linux_a_worker_is_a_copy_of_the_parent_on_every_python():
+    """A worker sees what the parent held in memory when the pool was created.
+
+    Up to Python 3.13 that was Linux's default (start method "fork").  From
+    Python 3.14 the default is "forkserver": a worker starts fresh, re-imports
+    its modules and sees nothing the parent set afterwards.  The steps were
+    written and validated with copies (the workers keep the parent's logging
+    set-up, and tables handed to the start-up function are shared, not
+    copied), so the pool asks for copies by name.
+
+        parent sets _REMEMBERED = "set in the parent", no start-up function
+        worker is a copy    -> every job answers "set in the parent"   (wanted)
+        worker starts fresh -> NameError: _REMEMBERED is not defined   (3.14 default)
+    """
+    global _REMEMBERED
+    _REMEMBERED = "set in the parent"
+    try:
+        with WorkerPool(processes=2) as pool:
+            got = set(pool.imap_unordered(_recall, range(4)))
+    finally:
+        del _REMEMBERED  # leave the module as the other tests expect it
+    assert got == {"set in the parent"}
 
 
 def test_one_pool_serves_several_rounds():
@@ -373,9 +401,9 @@ def test_a_killed_worker_stops_the_step_instead_of_freezing_it(step, tmp_path):
 
 
 # Scripts that still start a multiprocessing.Pool, and why they are allowed to.
-# dnds_from_timepoints.py: another working session has unfinished edits in it
-# (2026-12-10); it is to be switched to WorkerPool when those land.
-_STILL_ON_THE_OLD_POOL = ["evolution/dnds_from_timepoints.py"]
+# None: the last one, the dN/dS script, was switched to WorkerPool on
+# 2026-12-15.  A script added here needs a reason written next to it.
+_STILL_ON_THE_OLD_POOL = []
 
 
 def test_no_other_script_starts_the_pool_that_freezes():

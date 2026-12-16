@@ -278,10 +278,12 @@ def scatter_rows(
                 f"{length}: min={positions.min()}, max={positions.max()}. "
                 "Cache and reference FASTA disagree."
             )
-        counts = sub[list(BASES)].to_numpy()
         # Saturate instead of overflowing on the way down to uint16 (see the
         # _DENSE_DTYPE note at the top of the module).
-        np.clip(counts, 0, _DENSE_MAX, out=counts)
+        # np.clip returns a NEW array here.  Clipping in place (``out=``) is
+        # not possible: from pandas 3 on, ``to_numpy()`` can hand out a
+        # read-only view of the frame's own data ("output array is read-only").
+        counts = np.clip(sub[list(BASES)].to_numpy(), 0, _DENSE_MAX)
         # Fancy-index scatter: one vectorised write per contig instead of a Python
         # loop over ~3M rows.
         dense[contig][positions] = counts.astype(_DENSE_DTYPE)

@@ -35,6 +35,7 @@ from alleleflux.scripts.analysis.gene_de_novo import (
     paired_samples,
     read_cage_rises,
 )
+from tests.text_columns import is_plain_text
 
 BASES = ("A", "T", "G", "C")
 
@@ -69,7 +70,7 @@ class TestCageRises:
         ]
         assert out.loc[out.position == 30, "gene_id"].item() == ""
         assert out.loc[out.position == 10, "diff_mean"].item() == pytest.approx(0.3)
-        assert out["replicate"].dtype == object and out["group"].dtype == object
+        assert is_plain_text(out["replicate"]) and is_plain_text(out["group"])
 
     def test_two_letters_rising_at_one_position_give_two_rows(self):
         # a three-letter site: A fell, both G and T rose

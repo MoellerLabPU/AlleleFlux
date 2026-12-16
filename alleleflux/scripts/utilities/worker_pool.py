@@ -38,6 +38,7 @@ import concurrent.futures
 import itertools
 import multiprocessing
 import queue
+import sys
 from concurrent.futures.process import BrokenProcessPool
 
 # How many batches of jobs the pool holds per worker at any moment (being
@@ -61,6 +62,43 @@ _FAILED_START_MESSAGE = (
     "function's own error is logged just above this one) or the worker was "
     "killed from outside while it started. No job was run."
 )
+
+
+def worker_start_context():
+    """The way worker processes are started: the same on every Python version.
+
+    Returns a ``multiprocessing`` context (the object whose ``Pool``,
+    ``Process`` ... start processes one particular way).
+
+    On Linux a worker is a COPY of the parent process (start method "fork").
+    That was Python's default on Linux up to 3.13; from Python 3.14 the
+    default is "forkserver", where a worker starts fresh and re-imports its
+    modules.  The steps were written and validated with copies, and two things
+    depend on it:
+
+    * a worker keeps the parent's logging set-up, so the log lines written
+      inside a worker are shown (with fresh workers they are lost);
+    * what is handed to a worker's start-up function (the large lookup
+      tables) is shared with the parent, not copied into every worker.
+
+    So the start method is named here, once, and no longer follows Python's
+    default.  Python's documentation gives exactly this as the way to keep
+    "fork" (``mp_context=multiprocessing.get_context("fork")``).
+
+    On every other system the platform's own default is kept (macOS and
+    Windows start fresh workers, "spawn", on every Python version: "fork" is
+    not safe on macOS and does not exist on Windows).
+
+        platform    Python 3.12    Python 3.14, default    Python 3.14, this function
+        Linux       fork           forkserver              fork
+        macOS       spawn          spawn                   spawn
+
+    Copying a process that has several threads can leave a lock stuck in the
+    copy.  ``WorkerPool`` avoids that by starting its workers when it is
+    created, before any helper thread exists (see ``WorkerPool.__init__``).
+    """
+    method = "fork" if sys.platform == "linux" else None  # None: platform default
+    return multiprocessing.get_context(method)
 
 
 def _do_nothing():
@@ -135,7 +173,12 @@ class WorkerPool:
         # exactly the pool's own workers and nobody else's.
         self._already_running = set(multiprocessing.active_children())
         self._executor = concurrent.futures.ProcessPoolExecutor(
-            max_workers=processes, initializer=initializer, initargs=initargs
+            max_workers=processes,
+            initializer=initializer,
+            initargs=initargs,
+            # Named, so it does not follow Python's default (which changed in
+            # Python 3.14): see worker_start_context.
+            mp_context=worker_start_context(),
         )
         # Batches handed to the workers whose result has not been read yet.
         self._in_flight = 0

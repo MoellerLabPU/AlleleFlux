@@ -8,11 +8,11 @@ how many (timepoint_combination, group_combination) pairs include that
 timepoint.
 
     alleleflux-cache-allele-freq
-        --magID       MRGM_1079
-        --qc_file     {OUTDIR}/QC/QC_5mo/MRGM_1079_QC.tsv
-        --timepoint   5mo
+        --magID       MAG_001
+        --qc_file     {OUTDIR}/QC/QC_pre/MAG_001_QC.tsv
+        --timepoint   pre
         --data_type   longitudinal
-        --output_path {OUTDIR}/allele_freq_cache/5mo/MRGM_1079_5mo_allele_frequency.parquet
+        --output_path {OUTDIR}/allele_freq_cache/pre/MAG_001_pre_allele_frequency.parquet
         --cpus        16
 
 Output consumed by
@@ -362,6 +362,15 @@ def main():
     writer = None
     total_rows = 0
     filter_summaries = []
+    # The cache's column types, declared once (empty_cache_table) and used for
+    # a cache with rows and for an empty one alike.  Without it Arrow takes the
+    # types from the pandas frame, and those depend on the pandas version:
+    #
+    #     contig / gene_id (text)    pandas 2 -> string    pandas 3 -> large_string
+    #
+    # Same values, different type written into the file, and a cache with rows
+    # would no longer have the layout of an empty cache.
+    cache_schema = empty_cache_table(args.data_type).schema
     site_filter = site_depth_filter_from_args(args)
     logger.info(f"site-depth filter: {site_filter}")
     try:
@@ -384,7 +393,11 @@ def main():
                 # dictionary type; pyarrow then writes them as dictionary
                 # pages in the row group.  preserve_index=False avoids an
                 # extra __index_level_0__ column.
-                table = pa.Table.from_pandas(df, preserve_index=False)
+                # schema=cache_schema: the declared column types, not the ones
+                # the installed pandas would pick (see cache_schema above).
+                table = pa.Table.from_pandas(
+                    df, schema=cache_schema, preserve_index=False
+                )
 
                 if writer is None:
                     # Lock the schema on the first table.  All subsequent

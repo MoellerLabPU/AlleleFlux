@@ -18,6 +18,7 @@ from alleleflux.scripts.utilities.qc_metrics import (
     check_coverage_threshold,
     load_and_validate_profile,
 )
+from tests.text_columns import is_plain_text
 
 
 class TestQCMetrics(unittest.TestCase):
@@ -138,7 +139,7 @@ class TestLoadAndValidateProfile(TestQCMetrics):
             )
 
             # gene_id should be string, not int
-            self.assertEqual(df["gene_id"].dtype, object)
+            self.assertTrue(is_plain_text(df["gene_id"]))
             self.assertEqual(df["gene_id"].iloc[0], "001")
 
         finally:

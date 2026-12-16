@@ -879,7 +879,10 @@ def _bh(
         rows = frame.index[idx]
         keep = frame.loc[rows, p_col].notna().to_numpy()
         if family is not None:
-            keep &= family.loc[rows].to_numpy(dtype=bool)
+            # A NEW array, not ``keep &= ...``: from pandas 3 on, ``to_numpy()``
+            # can hand out a read-only view of the frame's own data, and
+            # writing into it raises "output array is read-only".
+            keep = keep & family.loc[rows].to_numpy(dtype=bool)
         tested = rows[keep]
         if len(tested):
             frame.loc[tested, q_col] = multipletests(

@@ -418,9 +418,12 @@ def test_both_groups_constant_and_equal_is_flat():
     assert pvals["A_frequency_p_value_tTest"] == 1.0
     assert statuses["status_tTest"] == "flat"
     assert "p-value set to 1" in notes
-    # Mann-Whitney answers 1 by itself on identical groups: the test's own number.
+    # Mann-Whitney on identical groups: the p-value is 1 on every scipy.  The
+    # status word only says who supplied it.  scipy 1.15 answers 1 itself
+    # ("ok"); scipy 1.18 returns no p-value and the flat rule fills in 1
+    # ("flat").  Both are right, so both are accepted.
     assert pvals["A_frequency_p_value_MannWhitney"] == 1.0
-    assert statuses["status_MannWhitney"] == "ok"
+    assert statuses["status_MannWhitney"] in ("ok", "flat")
 
 
 def test_unpaired_p_values_equal_scipy_whenever_scipy_answers():

@@ -49,6 +49,7 @@ from alleleflux.scripts.analysis.baseline_presence import (
     summarise_sites,
     summary_columns,
 )
+from tests.text_columns import is_plain_text
 
 MODEL = build_error_model(min_base_quality=30, fdr=1e-6)  # bar = 3 reads for 5..99x
 
@@ -91,7 +92,7 @@ class TestFindSummaryFile(unittest.TestCase):
             find_summary_file(tmp, "two_sample_paired", "5mo_22mo").endswith(
                 "-40_AL.tsv"
             )
-        )  # DRiDO naming
+        )  # other timepoint and group names
         with self.assertRaises(FileNotFoundError):
             find_summary_file(tmp, "two_sample_unpaired", "pre_end")
         shutil.rmtree(tmp)
@@ -637,7 +638,7 @@ class TestLabelOriginInOwnMouse(unittest.TestCase):
         self.assertTrue(got[[s for s in got.index if s.endswith("_t0")]].isna().all())
 
     def test_labels_follow_the_comparison_not_a_fixed_vocabulary(self):
-        # DRiDO-style names: the same table, told it is a 5mo -> 22mo comparison
+        # other label names: the same table, told it is a 5mo -> 22mo comparison
         got = (
             label_origin_in_own_mouse(
                 self._long("5mo", "22mo"), Timepoints("5mo", "22mo")
@@ -2818,7 +2819,7 @@ class TestAssessCounts(unittest.TestCase):
                 frame["allele_status"].tolist(),
                 [EVIDENCE_CODE_WORDS[c] for c in arrays["status_code"]],
             )
-            self.assertEqual(frame["allele_status"].dtype, object)
+            self.assertTrue(is_plain_text(frame["allele_status"]))
             for col in (
                 "allele_reads",
                 "total_reads",

@@ -72,6 +72,7 @@ from alleleflux.scripts.utilities.genes import (  # noqa: F401 (re-export)
     parse_prodigal_records,
 )
 from alleleflux.scripts.utilities.logging_config import setup_logging
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 # Set up logger for this script
 logger = logging.getLogger(__name__)
@@ -2124,7 +2125,11 @@ def main():
 
     # 3. One genome per task.  The shared inputs go to each worker once, through
     # the initializer; a task carries the genome's name only.
-    with mp.Pool(
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    # On Linux its workers are copies of this process on every Python version, so
+    # they keep the warmed cache above and this process's logging set-up.
+    with WorkerPool(
         processes=num_cpus,
         initializer=_init_worker,
         initargs=(args, prodigal_records, sites_by_mag),

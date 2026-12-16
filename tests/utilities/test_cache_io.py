@@ -15,6 +15,7 @@ from alleleflux.scripts.utilities.cache_io import (
     cache_samples,
     load_cache_sites,
 )
+from tests.text_columns import is_plain_text
 
 COLS = [
     "contig",
@@ -127,7 +128,7 @@ def test_sites_and_timepoints_are_filtered(cache):
     ]
     assert set(got["position"]) == {1}
     assert (
-        got["sample_id"].dtype == object and got["group"].tolist()[0] == "20"
+        is_plain_text(got["sample_id"]) and got["group"].tolist()[0] == "20"
     )  # labels as str
 
 
@@ -503,14 +504,14 @@ class TestLabelsAsCategories:
             assert list(cat.columns) == list(text.columns)
             for col in self.LABELS:
                 assert isinstance(cat[col].dtype, pd.CategoricalDtype), col
-                assert text[col].dtype == object, col
+                assert is_plain_text(text[col]), col
             pd.testing.assert_frame_equal(
                 cat.astype({col: str for col in self.LABELS}), text
             )
 
     def test_text_stays_the_default(self, three_sample_cache):
         got = next(iter_cache_views(three_sample_cache, "MAG_A", "pre", {"r": {}}))["r"]
-        assert got["sample_id"].dtype == object and got["timepoint"].dtype == object
+        assert is_plain_text(got["sample_id"]) and is_plain_text(got["timepoint"])
 
     def test_an_unknown_form_raises(self, three_sample_cache):
         with pytest.raises(ValueError, match="labels"):
