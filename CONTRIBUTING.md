@@ -14,13 +14,13 @@ Thank you for your interest in contributing to AlleleFlux! This document provide
 
 2. **Create a conda environment:**
    ```bash
-   mamba env create -f environment.yml
-   mamba activate AlleleFlux
+   conda env create -f environment.yml    # or: mamba env create -f environment.yml
+   conda activate alleleflux
    ```
 
-3. **Install in development mode:**
+3. **Install in development mode, with the test tools:**
    ```bash
-   pip install -e .
+   pip install -e ".[test]"
    ```
 
 4. **Verify installation:**
@@ -101,6 +101,20 @@ if __name__ == "__main__":
     main()
 ```
 
+**Running jobs in parallel.** Use the shared pool, `WorkerPool`
+(`alleleflux/scripts/utilities/worker_pool.py`), never `multiprocessing.Pool`:
+it stops the step with an error when a worker is killed (for example for
+memory) instead of waiting forever, and it starts workers the same way on
+every Python version. A test fails if a script creates its own pool.
+
+```python
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
+
+with WorkerPool(processes=args.cpus) as pool:      # create it before any progress bar
+    for result in pool.imap_unordered(process_one, items):
+        ...
+```
+
 ### Adding a New CLI Command
 
 1. Create your script in the appropriate subdirectory under `alleleflux/scripts/`
@@ -110,7 +124,12 @@ if __name__ == "__main__":
    alleleflux-your-command = "alleleflux.scripts.category.your_script:main"
    ```
 3. Reinstall: `pip install -e .`
-4. Add documentation in `docs/source/reference/cli_reference.md`
+4. Add one line for it to `ALLELEFLUX_TOOLS` in `alleleflux/cli.py` (what `alleleflux tools` prints) and to the test commands in `conda-recipe/meta.yaml`
+5. Add a section for it in `docs/source/reference/cli_reference.md`
+
+`tests/docs/test_docs_match_cli.py` checks steps 4 and 5: it fails when an
+installed tool is missing from `alleleflux tools`, and when the docs show a
+command or a flag that does not exist.
 
 ## Code Style Guide
 
@@ -179,36 +198,15 @@ df = pd.read_csv(file, sep="\t", dtype=dtype)
 
 ### Test Directory Structure
 
-The test directory mirrors the source layout under `alleleflux/scripts/`:
+`tests/` mirrors `alleleflux/scripts/`: the tests for
+`alleleflux/scripts/statistics/LMM.py` are in `tests/statistics/test_LMM.py`.
+Three folders are different:
 
-```
-tests/
-├── __init__.py
-├── accessory/              # Tests for alleleflux/scripts/accessory/
-│   ├── __init__.py
-│   ├── test_coverage_and_allele_stats.py
-│   └── test_positions_qc.py
-├── analysis/               # Tests for alleleflux/scripts/analysis/
-│   ├── __init__.py
-│   └── test_profile_mags.py
-├── evolution/              # Tests for alleleflux/scripts/evolution/
-│   ├── __init__.py
-│   ├── test_dnds_from_timepoints.py
-│   └── mock_data/          # Test fixtures for dN/dS tests
-├── preprocessing/          # Tests for alleleflux/scripts/preprocessing/
-│   ├── __init__.py
-│   ├── test_p_value_summary.py
-│   └── test_quality_control.py
-├── statistics/             # Tests for alleleflux/scripts/statistics/
-│   ├── __init__.py
-│   ├── test_LMM.py
-│   ├── test_two_sample_paired.py
-│   └── test_two_sample_unpaired.py
-├── utilities/              # Tests for alleleflux/scripts/utilities/
-│   └── test_qc_metrics.py
-└── visualization/          # Tests for alleleflux/scripts/visualization/
-    └── test_terminal_nucleotide_analysis.py
-```
+| Folder | What it checks |
+|---|---|
+| `tests/regression/` | Runs the bundled example data through the whole pipeline; compares every output with a stored copy (the "golden") and checks facts planted in the data. See `tests/regression/README.md`. |
+| `tests/docs/` | The docs only name commands, flags and config forms that exist. |
+| `tests/*.py` (top level) | Workflow-level checks: targets, config validation, rule files. |
 
 ### Running Tests
 
@@ -230,7 +228,28 @@ pytest tests/statistics/test_LMM.py::test_function_name
 
 # Run with coverage report
 pytest tests/ --cov=alleleflux --cov-report=html
+
+# Everything except the slow end-to-end regression
+pytest tests/ -m "not regression"
+
+# The end-to-end regression (about four minutes per dataset)
+pytest tests/regression/ --regression-scenario all
 ```
+
+**Test in a freshly built environment before a release.** No dependency has
+a version cap, so the automatic tests on GitHub (and every new user) get the
+newest pandas, Python, scipy and Snakemake. An environment built months ago
+can pass while a fresh install fails. Build a second one from the same file
+and run the tests there too:
+
+```bash
+conda env create -n alleleflux-latest -f environment.yml
+conda run -n alleleflux-latest pip install pytest pytest-cov
+conda run -n alleleflux-latest python -m pytest tests/ -m "not regression"
+conda run -n alleleflux-latest python -m pytest tests/regression/ --regression-scenario all
+```
+
+The stored golden outputs come from such a fresh environment.
 
 ### Adding Tests for New Features
 
@@ -272,9 +291,13 @@ Documentation is built with [Sphinx](https://www.sphinx-doc.org/) using the [Fur
 
 ```bash
 cd docs
+pip install -r requirements.txt    # once
 make html
 # Open build/html/index.html in a browser
 ```
+
+The build also writes `llms.txt` and `llms-full.txt` (the docs as plain text,
+for AI assistants) into `build/html/`.
 
 For live-reloading during development:
 
@@ -290,13 +313,21 @@ Documentation pages use **MyST Markdown** (`.md`), not reStructuredText (`.rst`)
 - `colon_fence` — allows `::: directive` syntax
 - `deflist` — enables definition lists
 
+### How to Write a Page
+
+- **Simple first.** Open with a few plain sentences: what the page is for and the usual way to do the thing. Then the common case, as short steps or one small example a reader can copy.
+- **Details go last.** How something is implemented, performance notes, formulas and edge cases belong under a `## Details` heading at the end of the page, or on a page in the **Under the Hood** group of the sidebar. Do not put them in the middle of the user's path.
+- **Headings are for finding things.** Name what the reader wants to do ("Run on a SLURM cluster"), not what the section is about.
+- **Only what is true now.** Every command, flag, config key and file name must exist in the code; `tests/docs/` checks commands, flags and the form of group pairs.
+- **Made-up example values** (`MAG_001`, `treatment`/`control`, `pre`/`post`): no real study, sample or cluster names, no personal paths.
+
 ### Adding New Documentation Pages
 
 1. Create a new `.md` file in the appropriate subdirectory under `docs/source/` (e.g., `docs/source/usage/new_guide.md`).
-2. Add the file to the relevant `toctree` directive in `docs/source/index.md`:
+2. Add the file to the relevant `toctree` directive in `docs/source/index.md`. The sidebar groups are Getting Started, User Guide, Optional Analyses, Examples, Reference and Under the Hood:
    ````markdown
    ```{toctree}
-   :caption: Usage Guide
+   :caption: User Guide
    :maxdepth: 1
 
    usage/existing_page.md
@@ -322,56 +353,61 @@ The Snakemake workflow lives in `alleleflux/smk_workflow/alleleflux_pipeline/`. 
 ### Existing Rule Files
 
 ```
-alleleflux/smk_workflow/alleleflux_pipeline/
-├── Snakefile               # Main entry point, includes all rules
-├── shared/
-│   ├── common.smk          # Config parsing, wildcards, helper functions
-│   └── dynamic_targets.smk # Dynamic target generation
-└── rules/
-    ├── profiling.smk
-    ├── metadata.smk
-    ├── quality_control.smk
-    ├── eligibility.smk
-    ├── preprocessing_eligibility.smk
-    ├── allele_analysis.smk
-    ├── scoring.smk
-    ├── gene_analysis.smk
-    ├── significance_between_groups.smk
-    ├── significance_within_group.smk
-    ├── p_value_summary.smk
-    └── dnds_analysis.smk
+alleleflux/smk_workflow/
+├── config.template.yml         # the config template users start from
+├── slurm_profile_native/       # SLURM profile, native executor plugin (preferred)
+├── slurm_profile/              # SLURM profile, cluster-generic executor (fallback)
+├── visualization/              # a second, separate workflow (trajectory plots)
+└── alleleflux_pipeline/
+    ├── Snakefile               # Main entry point, includes all rules
+    ├── shared/
+    │   ├── common.smk          # Config parsing, wildcards, resource helpers
+    │   └── dynamic_targets.smk # Which outputs a run asks for
+    └── rules/
+        ├── profiling.smk  metadata.smk  quality_control.smk  eligibility.smk
+        ├── allele_analysis.smk  preprocessing_eligibility.smk
+        ├── significance_between_groups.smk  significance_within_group.smk
+        ├── p_value_summary.smk  scoring.smk  gene_analysis.smk  figures.smk
+        ├── dnds_analysis.smk  pairwise_ani.smk  strain_turnover.smk
+        ├── baseline_presence.smk  gene_de_novo.smk
+        ├── permute_metadata.smk
+        └── regional_contrast.smk   # experimental
 ```
 
 ### Adding a New Rule
 
-1. **Create a rule file** in `alleleflux/smk_workflow/alleleflux_pipeline/rules/`:
+1. **Create a rule file** in `alleleflux/smk_workflow/alleleflux_pipeline/rules/`.
+   A rule calls an `alleleflux-*` command (not Python directly) and takes its
+   CPUs, memory and time from the helpers in `shared/common.smk`:
 
    ```python
    # rules/your_analysis.smk
 
    rule your_analysis:
        input:
-           metadata="{output_dir}/metadata/{mag_id}_metadata.tsv",
+           qc=os.path.join(OUTDIR, "QC", "QC_{timepoint}", "{mag}_QC.tsv"),
        output:
-           results="{output_dir}/your_analysis/{timepoints}/{groups}/{mag_id}_results.tsv.gz",
+           results=os.path.join(OUTDIR, "your_analysis", "{timepoint}", "{mag}_results.tsv.gz"),
        params:
            extra_param=config["analysis"]["your_param"],
-       threads: config["resources"]["your_analysis"]["cpus"]
+       threads: get_threads("your_analysis")
        resources:
-           mem_mb=config["resources"]["your_analysis"]["memory"],
-           runtime=config["resources"]["your_analysis"]["time"],
-       log:
-           "{output_dir}/logs/your_analysis/{timepoints}/{groups}/{mag_id}.log",
+           mem_mb=get_mem_mb("your_analysis"),
+           time=get_time("your_analysis"),        # read by the cluster-generic executor
+           runtime=get_runtime("your_analysis"),  # read by the native SLURM executor
        shell:
            """
            alleleflux-your-command \
-               --metadata {input.metadata} \
+               --qc_file {input.qc} \
                --output {output.results} \
                --cpus {threads} \
-               --param {params.extra_param} \
-               2>&1 | tee {log}
+               --param {params.extra_param}
            """
    ```
+
+   Declare both `time` and `runtime`: each SLURM profile reads one of them.
+   Every `params:` entry must be used in `shell:`, and every flag in `shell:`
+   must exist in the command. End the file with a newline (a test checks it).
 
 2. **Include the rule file** in the main `Snakefile`:
 
@@ -379,15 +415,23 @@ alleleflux/smk_workflow/alleleflux_pipeline/
    include: "rules/your_analysis.smk"
    ```
 
-3. **Add resource configuration** to `config.template.yml`:
+3. **Resources.** A rule needs no entry of its own: the helpers fall back to
+   the run-wide values in the config's `resources:` section
+   (`threads_per_job`, `mem_per_job`, `time`). If the rule needs something
+   different, add a commented example under `resources_override:` in
+   `alleleflux/smk_workflow/config.template.yml`, keyed by the name passed to
+   the helpers:
 
    ```yaml
-   resources:
+   resources_override:
      your_analysis:
-       cpus: 4
-       memory: 8000
-       time: 60
+       threads_per_job: 4
+       mem_per_job: "8G"
+       time: "01:00:00"
    ```
+
+   A new config key also goes into the template (with a comment saying what it
+   does) and into `docs/source/reference/configuration.md`.
 
 4. **Wire up targets** — if the rule should run as part of the standard pipeline, add its output to the appropriate target list in `shared/dynamic_targets.smk` or the `rule all` definition.
 
@@ -395,7 +439,8 @@ alleleflux/smk_workflow/alleleflux_pipeline/
 
 6. **Use helper functions** from `shared/common.smk` for dynamic input resolution:
    - `get_sample_info()` — retrieve sample metadata
-   - `get_mags_by_eligibility(timepoints, groups, test_type)` — get eligible MAG IDs
+   - `get_eligible_mags(tp, gr, test_type)` (in `shared/dynamic_targets.smk`) — the MAGs that passed the eligibility table for a comparison and test
+   - `get_mags_by_preprocessing_eligibility(...)` — the MAGs that also passed the preprocessing step
    - `parse_metadata_for_timepoint_pairs()` — parse timepoint/group combinations from config
 
 ## Pull Request Process

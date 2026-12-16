@@ -38,14 +38,28 @@ BANNER = r"""
 
 
 def print_banner():
-    """Print the AlleleFlux banner with colors."""
+    """Print the AlleleFlux banner with colors, on the error stream.
+
+    The banner is a message for the person at the terminal, not output of the
+    command, so it goes to stderr (``err=True``).  That keeps stdout clean for
+    commands whose output is meant to be saved:
+
+        alleleflux init-config --template > config.yml
+
+        stream    holds
+        stdout    the template only (what lands in config.yml)
+        stderr    the banner (still shown on the terminal)
+
+    Printed to stdout, the banner ended up at the top of the saved file and
+    made it invalid YAML.
+    """
     # Print banner in cyan
-    click.echo(click.style(BANNER, fg="cyan", bold=True))
+    click.echo(click.style(BANNER, fg="cyan", bold=True), err=True)
     # Print version line
     version_line = f"  Version {__version__}  |  Evolution Detection in Metagenomes"
-    click.echo(click.style(version_line, fg="bright_blue"))
-    click.echo(click.style("─" * 60, fg="cyan"))
-    click.echo()
+    click.echo(click.style(version_line, fg="bright_blue"), err=True)
+    click.echo(click.style("─" * 60, fg="cyan"), err=True)
+    click.echo(err=True)
 
 
 class BannerGroup(click.Group):
@@ -366,7 +380,7 @@ def cli(ctx):
 
     \b
     Quick Start:
-        1. Initialize a config file: alleleflux init
+        1. Initialize a config file: alleleflux init-config
         2. Edit the config file with your paths
         3. Run the workflow: alleleflux run --config config.yml
 
@@ -582,12 +596,43 @@ def show_info():
 ALLELEFLUX_TOOLS = {
     "Analysis": [
         ("alleleflux-profile", "Profile MAGs from BAM files"),
+        (
+            "alleleflux-cache-allele-freq",
+            "Build the per-timepoint allele-frequency cache",
+        ),
         ("alleleflux-allele-freq", "Calculate allele frequencies"),
         ("alleleflux-scores", "Calculate significance scores"),
         ("alleleflux-taxa-scores", "Aggregate scores by taxonomic level"),
         ("alleleflux-gene-scores", "Calculate gene-level scores"),
-        ("alleleflux-outliers", "Detect outlier genes"),
         ("alleleflux-cmh-scores", "Calculate CMH test scores"),
+        ("alleleflux-pairwise-ani", "Pairwise conANI/popANI between samples of a MAG"),
+        ("alleleflux-strain-turnover", "Strain-background calls from pairwise ANI"),
+        (
+            "alleleflux-replacement-classification",
+            "Roll strain calls up per MAG, group and transition",
+        ),
+        (
+            "alleleflux-baseline-presence",
+            "Was each significant allele already present at baseline?",
+        ),
+        (
+            "alleleflux-rising-origin",
+            "Standing variation or de novo, for rising alleles",
+        ),
+        ("alleleflux-gene-de-novo", "Gene-level de novo accumulation tests"),
+    ],
+    # Not validated, off by default in the workflow (config: use_regional_contrast,
+    # use_outlier_detection).
+    "Experimental": [
+        ("alleleflux-outliers", "Detect outlier genes (experimental)"),
+        (
+            "alleleflux-regional-contrast",
+            "Gene / window contrast between groups (experimental)",
+        ),
+        (
+            "alleleflux-regional-contrast-summary",
+            "Combine regional contrast results (experimental)",
+        ),
     ],
     "Preprocessing": [
         ("alleleflux-metadata", "Generate MAG metadata files"),
@@ -596,7 +641,21 @@ ALLELEFLUX_TOOLS = {
         ("alleleflux-preprocess-between-groups", "Preprocess for between-group tests"),
         ("alleleflux-preprocess-within-group", "Preprocess for within-group tests"),
         ("alleleflux-preprocessing-eligibility", "Preprocessing eligibility check"),
-        ("alleleflux-p-value-summary", "Summarize p-values"),
+        (
+            "alleleflux-permute-metadata",
+            "Shuffle group labels for a null (control) run",
+        ),
+    ],
+    "Summary": [
+        ("alleleflux-p-value-summary", "Summarize p-values across tests"),
+        (
+            "alleleflux-significant-sites-summary",
+            "Roll up significant sites per MAG for heatmaps",
+        ),
+        (
+            "alleleflux-site-filter-summary",
+            "Combine a run's site-depth-filter summaries",
+        ),
     ],
     "Statistics": [
         ("alleleflux-lmm", "Linear Mixed Models analysis"),
@@ -607,6 +666,7 @@ ALLELEFLUX_TOOLS = {
     ],
     "Evolution": [
         ("alleleflux-dnds-from-timepoints", "Calculate dN/dS from timepoints"),
+        ("alleleflux-dnds-rollup", "Gather dN/dS results into summary tables"),
     ],
     "Accessory": [
         ("alleleflux-create-mag-mapping", "Create MAG-to-contig mapping file"),
@@ -614,12 +674,15 @@ ALLELEFLUX_TOOLS = {
         ("alleleflux-coverage-allele-stats", "Calculate coverage and allele stats"),
         ("alleleflux-list-mags", "List MAGs in a directory"),
         ("alleleflux-positions-qc", "QC for genomic positions"),
+        ("alleleflux-copy-profiles", "Copy profile files for selected samples"),
     ],
     "Visualization": [
         ("alleleflux-prepare-metadata", "Prepare metadata for visualization"),
         ("alleleflux-terminal-nucleotide", "Terminal nucleotide analysis"),
         ("alleleflux-track-alleles", "Track allele frequencies"),
         ("alleleflux-plot-trajectories", "Plot allele trajectories"),
+        ("alleleflux-plot-scores", "Score heatmaps and boxplots for one comparison"),
+        ("alleleflux-run-report", "One HTML report for a finished run"),
     ],
 }
 
@@ -726,7 +789,8 @@ def init_config(use_template, output):
             "Path to your reference FASTA file:", validate_file=True, required=True
         )
         metadata_path = prompt_text(
-            "Path to metadata file (must include 'file_path' column with BAM paths):",
+            "Path to metadata file (tab-separated; columns sample_id, subjectID, group, "
+            "bam_path, plus time for longitudinal data):",
             validate_file=True,
             required=True,
         )
@@ -779,13 +843,18 @@ def init_config(use_template, output):
         # Statistical analysis options
         click.echo("\n📊 Statistical Analysis Options:")
         click.echo("  LMM: Best for repeated measures, accounts for subject variation")
-        click.echo("  Significance tests: Simple two-sample and single-sample comparisons")
-        click.echo("  CMH: Stratified categorical analysis, detects directional changes")
+        click.echo(
+            "  Significance tests: Simple two-sample and single-sample comparisons"
+        )
+        click.echo(
+            "  CMH: Stratified categorical analysis, detects directional changes"
+        )
         use_lmm = prompt_boolean(
             "Enable Linear Mixed Models (LMM)? (true/false):", default=True
         )
         use_significance_tests = prompt_boolean(
-            "Enable significance tests (t-test, Mann-Whitney)? (true/false):", default=True
+            "Enable significance tests (t-test, Mann-Whitney)? (true/false):",
+            default=True,
         )
         use_cmh = prompt_boolean(
             "Enable Cochran-Mantel-Haenszel (CMH) test? (true/false):", default=True
@@ -816,11 +885,11 @@ def init_config(use_template, output):
                 click.echo(f"  ✓ Added timepoint: {tp}")
 
             click.echo(f"  → {len(timepoints)} timepoint(s) configured.")
-            timepoints_combinations = [{"timepoint": [tp]} for tp in timepoints]
+            timepoints_combinations = [{"timepoint": tp} for tp in timepoints]
 
         else:  # longitudinal
             click.echo(
-                "For longitudinal analysis, specify timepoint pairs and focus timepoint."
+                "For longitudinal analysis, specify each pair as its EARLIER and LATER timepoint."
             )
 
             timepoints_combinations = []
@@ -831,7 +900,7 @@ def init_config(use_template, output):
                     else ""
                 )
                 tp1 = prompt_text(
-                    f"Enter first timepoint name{count_msg} (or leave blank to finish):",
+                    f"Enter the EARLIER timepoint name{count_msg} (or leave blank to finish):",
                     default="",
                     show_default_used=False,
                 )
@@ -842,27 +911,20 @@ def init_config(use_template, output):
                     break
 
                 tp2 = prompt_text(
-                    f"Enter second timepoint name (different from '{tp1}'):",
+                    f"Enter the LATER timepoint name (different from '{tp1}'):",
                     required=True,
                 )
                 if tp2 == tp1:
                     click.echo(
-                        "  ⚠️  Second timepoint must differ from first. Try again."
+                        "  ⚠️  The later timepoint must differ from the earlier one. Try again."
                     )
                     continue
 
-                # Explain focus timepoint
-                click.echo("\n  ℹ️  Focus Timepoint:")
-                click.echo("     The focus represents the DERIVED or LATER state.")
-                click.echo("     - For dN/dS: focus = derived (Time 2), other = ancestral (Time 1)")
-                click.echo("     - For CMH: measures sites significant at focus but not at other")
-                click.echo(f"     - Guideline: Choose the LATER timepoint (typically '{tp2}')")
-                
-                focus = prompt_choice("Select the focus timepoint:", [tp1, tp2])
-                timepoints_combinations.append(
-                    {"timepoint": [tp1, tp2], "focus": focus}
-                )
-                click.echo(f"  ✓ Added pair: {tp1} → {tp2} (focus: {focus})")
+                # The later timepoint is the focus (derived state for dN/dS,
+                # the "became significant here" side of the CMH score); there is
+                # no separate focus key any more.
+                timepoints_combinations.append({"earlier": tp1, "later": tp2})
+                click.echo(f"  ✓ Added pair: {tp1} → {tp2}")
 
             click.echo(
                 f"  → {len(timepoints_combinations)} timepoint pair(s) configured."
@@ -879,33 +941,40 @@ def init_config(use_template, output):
                 if groups_combinations
                 else ""
             )
-            g1 = prompt_text(
-                f"Enter first group name{count_msg} (or leave blank to finish):",
+            treatment = prompt_text(
+                f"Enter treatment group name{count_msg} (or leave blank to finish):",
                 default="",
                 show_default_used=False,
             )
-            if not g1:
+            if not treatment:
                 if not groups_combinations:
                     click.echo("  ⚠️  At least one group pair is required.")
                     continue
                 break
 
-            g2 = prompt_text(
-                f"Enter second group name (different from '{g1}'):", required=True
+            control = prompt_text(
+                f"Enter control group name (different from '{treatment}'):",
+                required=True,
             )
-            if g2 == g1:
-                click.echo("  ⚠️  Second group must differ from first. Try again.")
+            if control == treatment:
+                click.echo("  ⚠️  Control group must differ from treatment. Try again.")
                 continue
 
-            groups_combinations.append([g1, g2])
-            click.echo(f"  ✓ Added comparison: {g1} vs {g2}")
+            groups_combinations.append({"treatment": treatment, "control": control})
+            click.echo(
+                f"  ✓ Added comparison: {treatment} (treatment) vs {control} (control)"
+            )
 
         click.echo(f"  → {len(groups_combinations)} group comparison(s) configured.")
 
         # Quality control parameters
         click.echo("\n⚙️  Quality Control Parameters (press Enter to use defaults):")
         min_sample_num = prompt_integer(
-            "Minimum number of samples required for analysis:", default=4, min_value=1
+            "Minimum number of samples required for analysis (2 or more):",
+            default=4,
+            # One sample has no spread to judge a difference against; the
+            # workflow refuses a smaller number (check_min_sample_num).
+            min_value=2,
         )
         breadth_threshold = prompt_float(
             "Minimum coverage breadth threshold (0-1):",
@@ -931,6 +1000,26 @@ def init_config(use_template, output):
         time_limit = prompt_time(
             "Time limit per job (HH:MM:SS format):", default="24:00:00"
         )
+
+        # Retry configuration
+        click.echo("\n🔄 Retry Configuration (press Enter to use defaults):")
+        click.echo("Jobs can automatically retry with more memory/time on failure.")
+        retries = prompt_integer(
+            "Number of retries per job (0 = no retries):",
+            default=2,
+            min_value=0,
+            max_value=5,
+        )
+        if retries > 0:
+            mem_step = prompt_memory(
+                "Memory added per retry (e.g., '4G'):", default="4G"
+            )
+            time_step = prompt_time(
+                "Time added per retry (e.g., '4:00:00'):", default="4:00:00"
+            )
+        else:
+            mem_step = "0G"
+            time_step = "0:00:00"
 
     except KeyboardInterrupt:
         click.echo("\nConfiguration cancelled.")
@@ -962,6 +1051,9 @@ def init_config(use_template, output):
     config_template["resources"]["threads_per_job"] = threads_per_job
     config_template["resources"]["mem_per_job"] = mem_per_job
     config_template["resources"]["time"] = time_limit
+    config_template["resources"]["retries"] = retries
+    config_template["resources"]["mem_step"] = mem_step
+    config_template["resources"]["time_step"] = time_step
 
     # Set timepoints and groups
     config_template["analysis"]["timepoints_combinations"] = timepoints_combinations

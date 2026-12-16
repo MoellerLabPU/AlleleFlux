@@ -5,7 +5,7 @@ import os
 import sys
 import time
 from functools import partial
-from multiprocessing import Pool, cpu_count
+from multiprocessing import cpu_count
 
 import numpy as np
 import pandas as pd
@@ -20,6 +20,14 @@ except ImportError:  # pragma: no cover
 
 
 from alleleflux.scripts.utilities.logging_config import setup_logging
+from alleleflux.scripts.utilities.utilities import (
+    combine_base_statuses,
+    drop_untested_sites,
+    explain_empty_two_sample,
+    p_value_or_rule,
+    stop_on_unexplained,
+)
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 logger = logging.getLogger(__name__)
 
@@ -29,21 +37,75 @@ NUCLEOTIDES = ["A_frequency", "T_frequency", "G_frequency", "C_frequency"]
 def perform_unpaired_tests(
     func_unpaired, grouped_df, group_1, group_2, cpus, num_tests, output_dir, mag_id
 ):
+    """Run the unpaired tests on every site of one genome and write the result table.
+
+    What happens, in order:
+      1. every site is tested in parallel (``func_unpaired`` on each site);
+      2. the sites that were NOT tested (a group has fewer samples than the
+         minimum) are left out -- they are the rows with no label in any
+         ``status_*`` column;
+      3. if a tested site has an empty p-value that the data do not explain, the
+         step stops here, before anything is written, and lists those sites;
+      4. the table ``{mag_id}_two_sample_unpaired.tsv.gz`` is written.
+
+    Parameters
+    ----------
+    func_unpaired : ``run_unpaired_tests`` with its settings already filled in.
+    grouped_df : iterable of ((contig, gene_id, position), that site's rows).
+    group_1, group_2 : the two group names (they name the sample-count columns).
+    cpus : number of worker processes.
+    num_tests : number of sites (only for the progress bar).
+    output_dir, mag_id : folder and genome name of the output table.
+
+    Output columns, always in this order: contig, gene_id, position,
+    ``group_analyzed`` and ``timepoint_analyzed`` (both empty for a between-group test), the p-value
+    columns, the ``status_*`` label columns, ``num_samples_{group_1}``,
+    ``num_samples_{group_2}``, notes.
+
+    Raises
+    ------
+    UnexplainedEmptyPValueError
+        If any tested site has an empty, unexplained p-value (nothing is written).
+
+    Example (minimum 4 samples per group)
+    -------------------------------------
+    site 1: 2 samples in one group            -> not tested, not in the table
+    site 2: 4 and 4 samples, the tests answer -> one row, labels "ok"
+    site 3: 4 and 4 samples, a missing value
+            in every base (every test refuses) -> the step stops and names site 3
+    """
     start_time = time.time()
 
-    with Pool(processes=cpus) as pool:
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(processes=cpus) as pool:
         results_iter = pool.imap_unordered(func_unpaired, grouped_df)
         records = []
         for result in tqdm(
             results_iter, desc="Performing significance tests", total=num_tests
         ):
-            name_tuple, p_values, num_samples_group1, num_samples_group2, notes = result
+            (
+                name_tuple,
+                p_values,
+                statuses,
+                num_samples_group1,
+                num_samples_group2,
+                notes,
+            ) = result
             contig, gene_id, position = name_tuple
             record = {
                 "contig": contig,
                 "gene_id": gene_id,
                 "position": position,
+                # Which group / timepoint the row is about (text, always
+                # present; see "group_analyzed and timepoint_analyzed" in the
+                # outputs reference).  A between-group test: both stay empty.
+                "group_analyzed": "",
+                "timepoint_analyzed": "",
                 **p_values,
+                # One label per test saying where the site's smallest p-value
+                # came from ("ok" = the test itself, "flat" = written by rule).
+                **statuses,
                 f"num_samples_{group_1}": num_samples_group1,
                 f"num_samples_{group_2}": num_samples_group2,
                 "notes": notes,
@@ -55,11 +117,16 @@ def perform_unpaired_tests(
         f"2 sample unpaired tests performed in {end_time - start_time:.2f} seconds"
     )
     test_results = pd.DataFrame(records)
-    # Identify p-value columns
-    p_value_columns = [col for col in test_results.columns if "_p_value" in col]
-
-    # Remove rows where all p-value columns are NaN
-    test_results.dropna(subset=p_value_columns, how="all", inplace=True)
+    # Leave out the sites that were NOT tested (a group has fewer samples than
+    # the minimum).  They are recognised by their empty labels, never by their
+    # empty p-values: a tested site whose every test came back empty has no
+    # p-value either, and it must stay so that the stop below sees it.
+    test_results = drop_untested_sites(test_results)
+    # Every remaining site was tested.  If any of its p-values is empty and the
+    # data do not explain why, stop here (before writing) and list all such sites.
+    stop_on_unexplained(
+        test_results, ["contig", "gene_id", "position"], "unpaired tests"
+    )
 
     logger.info(
         f"Saving 2 sample unpaired significance results for MAG {mag_id} to {output_dir}"
@@ -72,9 +139,87 @@ def perform_unpaired_tests(
     )
 
 
+def _unpaired_test_pair(values_1, values_2):
+    """Run Welch's t-test and the Mann-Whitney U test on one base's two groups.
+
+    Both tests always run; a p-value is written by rule only when a test comes
+    back empty (see ``p_value_or_rule`` in utilities.py).  Welch's t-test returns
+    NaN only when both groups are constant and equal, e.g. 5,5,5,5 against 5,5,5,5
+    (0 / 0): the rule then writes 1.  Mann-Whitney answers on every input.
+
+    Returns ((p_ttest, label_ttest, note_ttest), (p_mw, label_mw, note_mw)).
+
+    Example (4 samples per group)
+    -----------------------------
+    0.1 0.3 0.2 0.5 against 0.0 0.1 0.4 0.2 -> both tests answer, labels "ok"
+    0.5 0.5 0.5 0.5 against 0.5 0.5 0.5 0.5 -> the t-test returns nothing and the
+        rule writes 1: (1.0, "flat", note); Mann-Whitney's own 1.0: (1.0, "ok", "")
+    """
+    ttest = p_value_or_rule(
+        lambda: stats.ttest_ind(
+            values_1,
+            values_2,
+            equal_var=False,
+            nan_policy="raise",
+            alternative="two-sided",
+        ).pvalue,
+        lambda: explain_empty_two_sample(values_1, values_2),
+        (ValueError,),
+    )
+    mann_whitney = p_value_or_rule(
+        lambda: stats.mannwhitneyu(
+            values_1,
+            values_2,
+            alternative="two-sided",
+            nan_policy="raise",  # No NaN values should be present; if one is, scipy raises
+        ).pvalue,
+        lambda: explain_empty_two_sample(values_1, values_2),
+        (ValueError,),
+    )
+    return ttest, mann_whitney
+
+
 def run_unpaired_tests(
     args, group_1_name, group_2_name, min_sample_num, data_type="longitudinal"
 ):
+    """Test one site: do the two groups differ, treating their samples as unrelated?
+
+    For each of the four bases Welch's t-test and the Mann-Whitney U test compare
+    the two groups; for longitudinal data the same two tests are also run on the
+    absolute values (does the SIZE of the change differ, whatever its direction).
+
+    The p-value rule: every test always runs and its own p-value is kept, also
+    when the values are only rounding dust.  A p-value is written by rule only
+    when a test comes back empty, which for Welch's t-test happens when both
+    groups are constant and equal (p = 1, label "flat").
+
+    Parameters
+    ----------
+    args : ((contig, gene_id, position), DataFrame)
+        One site's rows with a ``group`` column and the value columns
+        (``{base}_diff_mean`` for longitudinal data, ``{base}`` for single).
+    group_1_name, group_2_name : str
+    min_sample_num : int
+        Minimum number of samples in EACH group; below it the site is not tested.
+    data_type : "longitudinal" or "single"
+
+    Returns
+    -------
+    (name_tuple, p_values, statuses, num_samples_group1, num_samples_group2, notes)
+        p_values : ``{base}_p_value_tTest`` / ``_MannWhitney`` (and ``_abs``
+            variants for longitudinal data); all NaN when the site was not tested.
+        statuses : ``status_tTest``, ``status_MannWhitney`` (and ``_abs``
+            variants), one word per test for the site.  The keys are always
+            present; every label is None when the site was not tested.
+        notes : text naming each base and test whose p-value was written by rule.
+
+    Example (4 samples per group, base A)
+    -------------------------------------
+    0.1 0.3 0.2 0.5 against 0.0 0.1 0.4 0.2 -> scipy's p-values, "ok"
+    0.5 0.5 0.5 0.5 against 0.5 0.5 0.5 0.5 -> t-test p = 1.0 "flat";
+                                               Mann-Whitney's own 1.0, "ok"
+    0 0 0 0 against 1 1 1 1                 -> scipy's own p = 0.0, "ok"
+    """
     name_tuple, df_group = args
     # Separate the data into two groups
     group1 = df_group[df_group["group"] == group_1_name]
@@ -90,12 +235,28 @@ def run_unpaired_tests(
             p_values[f"{nucleotide}_p_value_tTest_abs"] = np.nan
             p_values[f"{nucleotide}_p_value_MannWhitney_abs"] = np.nan
 
+    # Every test's label starts empty (None = "this site was not tested") and is
+    # filled in below once the site is tested.  The keys are created here, for
+    # every site, so the result table has the same columns in the same place
+    # whichever site the worker pool happens to hand back first.
+    test_names = ["tTest", "MannWhitney"]
+    if data_type == "longitudinal":
+        test_names += ["tTest_abs", "MannWhitney_abs"]
+    statuses = {f"status_{test_name}": None for test_name in test_names}
+
     # Counts of samples in each group
     num_samples_group1 = group1.shape[0]
     num_samples_group2 = group2.shape[0]
 
     # Only perform the t-test if both groups have at least min_sample_num data points
     if num_samples_group1 >= min_sample_num and num_samples_group2 >= min_sample_num:
+        # Per-base labels for each test, combined into one label per test below.
+        labels = {
+            "tTest": [],
+            "MannWhitney": [],
+            "tTest_abs": [],
+            "MannWhitney_abs": [],
+        }
         for nucleotide in NUCLEOTIDES:
             # Select appropriate column based on data type
             if data_type == "longitudinal":
@@ -103,74 +264,47 @@ def run_unpaired_tests(
             else:  # single data type
                 nuc_col = nucleotide
 
-            mean1 = np.mean(group1[nuc_col])
-            mean2 = np.mean(group2[nuc_col])
-            # In t-test if both groups have identical values, the p-value is NaN, eg. 5,5,5,5 and 5,5,5,5,5,5,5,5
-            # I'm setting it 1 for consistency with Mann Whitney
-            # np.ptp is the range of values (max - min), if it's 0 then all values are identical
-            const1 = np.isclose(np.ptp(group1[nuc_col]), 0.0, atol=1e-8, rtol=0)
-            const2 = np.isclose(np.ptp(group2[nuc_col]), 0.0, atol=1e-8, rtol=0)
-            means_equal = np.isclose(mean1, mean2, atol=1e-8, rtol=0)
-            if const1 and const2 and means_equal:
-                p_values[f"{nucleotide}_p_value_tTest"] = 1
-                notes += f"{nucleotide}: identical values in both groups, p-value for t-test is set to 1; "
-            else:
-                # Perform t-test
-                res_para = stats.ttest_ind(
-                    group1[nuc_col],
-                    group2[nuc_col],
-                    equal_var=False,
-                    nan_policy="raise",
-                    alternative="two-sided",
-                )
-                p_values[f"{nucleotide}_p_value_tTest"] = res_para.pvalue
-
-            # Perform Mann-Whitney U test
-            res_non_para = stats.mannwhitneyu(
-                group1[nuc_col],
-                group2[nuc_col],
-                alternative="two-sided",
-                nan_policy="raise",  # No NaN values should be present. But if present a ValueError will be raised
+            # --- Tests on raw values ---
+            (p_t, label_t, note_t), (p_m, label_m, note_m) = _unpaired_test_pair(
+                group1[nuc_col], group2[nuc_col]
             )
-            p_values[f"{nucleotide}_p_value_MannWhitney"] = res_non_para.pvalue
+            p_values[f"{nucleotide}_p_value_tTest"] = p_t
+            p_values[f"{nucleotide}_p_value_MannWhitney"] = p_m
+            labels["tTest"].append(label_t)
+            labels["MannWhitney"].append(label_m)
+            if note_t:
+                notes += f"{nucleotide} (t-test): {note_t}"
+            if note_m:
+                notes += f"{nucleotide} (Mann-Whitney): {note_m}"
 
-            # Perform tests on absolute values only for longitudinal data
+            # --- Tests on absolute values (only for longitudinal data) ---
             if data_type == "longitudinal":
-                abs_group1 = np.abs(group1[nuc_col])
-                abs_group2 = np.abs(group2[nuc_col])
-
-                abs_mean1 = np.mean(abs_group1)
-                abs_mean2 = np.mean(abs_group2)
-
-                abs_const1 = np.isclose(np.ptp(abs_group1), 0.0, atol=1e-8, rtol=0)
-                abs_const2 = np.isclose(np.ptp(abs_group2), 0.0, atol=1e-8, rtol=0)
-                abs_means_equal = np.isclose(abs_mean1, abs_mean2, atol=1e-8, rtol=0)
-
-                if abs_const1 and abs_const2 and abs_means_equal:
-                    p_values[f"{nucleotide}_p_value_tTest_abs"] = 1
-                    notes += f"{nucleotide}: absolute values identical in both groups, p-value for t-test abs is set to 1; "
-                else:
-                    res_para_abs = stats.ttest_ind(
-                        abs_group1,
-                        abs_group2,
-                        equal_var=False,
-                        nan_policy="raise",
-                        alternative="two-sided",
-                    )
-                    p_values[f"{nucleotide}_p_value_tTest_abs"] = res_para_abs.pvalue
-
-                res_non_para_abs = stats.mannwhitneyu(
-                    abs_group1,
-                    abs_group2,
-                    alternative="two-sided",
-                    nan_policy="raise",
+                (p_t, label_t, note_t), (p_m, label_m, note_m) = _unpaired_test_pair(
+                    np.abs(group1[nuc_col]), np.abs(group2[nuc_col])
                 )
-                p_values[f"{nucleotide}_p_value_MannWhitney_abs"] = (
-                    res_non_para_abs.pvalue
-                )
+                p_values[f"{nucleotide}_p_value_tTest_abs"] = p_t
+                p_values[f"{nucleotide}_p_value_MannWhitney_abs"] = p_m
+                labels["tTest_abs"].append(label_t)
+                labels["MannWhitney_abs"].append(label_m)
+                if note_t:
+                    notes += f"{nucleotide} (t-test, abs): {note_t}"
+                if note_m:
+                    notes += f"{nucleotide} (Mann-Whitney, abs): {note_m}"
             # If single, abs test p-values are not included as columns.
 
-    return (name_tuple, p_values, num_samples_group1, num_samples_group2, notes)
+        # One label per test that was run (the abs tests only for longitudinal data).
+        for test_name, base_labels in labels.items():
+            if base_labels:
+                statuses[f"status_{test_name}"] = combine_base_statuses(base_labels)
+
+    return (
+        name_tuple,
+        p_values,
+        statuses,
+        num_samples_group1,
+        num_samples_group2,
+        notes,
+    )
 
 
 def main():

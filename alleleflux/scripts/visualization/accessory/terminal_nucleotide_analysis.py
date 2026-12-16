@@ -27,76 +27,14 @@ from typing import Optional
 import pandas as pd
 from tqdm import tqdm
 
+from alleleflux.scripts.utilities.cache_io import cache_samples, load_cache_sites
 from alleleflux.scripts.utilities.logging_config import setup_logging
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 logger = logging.getLogger(__name__)
 
 # Global constant for nucleotide symbols
 NUCLEOTIDES = ["A", "C", "G", "T"]
-
-# Standard dtypes for profile files
-PROFILE_DTYPES = {
-    "contig": str,
-    "position": int,
-    "total_coverage": float,
-    **{nuc: "int32" for nuc in NUCLEOTIDES},
-}
-
-
-def find_profile_files(profile_dir, sample_ids, mag_ids):
-    """
-    Find profile files in subdirectories by sample ID and MAG ID.
-
-    Parameters:
-    -----------
-    profile_dir : str
-        Root directory containing profile subdirectories by sample ID
-    sample_ids : list
-        List of sample IDs to look for
-    mag_ids : list
-        List of MAG IDs to filter profile files by. If None, uses wildcard pattern.
-
-    Returns:
-    --------
-    dict : Dictionary mapping sample_id to list of profile file paths
-    """
-    profile_files = {}
-    profile_dir_path = Path(profile_dir)
-
-    if not profile_dir_path.exists():
-        raise FileNotFoundError(f"Profile directory not found: {profile_dir}")
-
-    logger.info(
-        f"Searching for profile files for {len(sample_ids)} sample(s) and {len(mag_ids)} MAG(s)"
-    )
-
-    # Check if profile_dir contains subdirectories (new structure) or files directly
-    subdirs = [d for d in profile_dir_path.iterdir() if d.is_dir()]
-
-    if subdirs:
-        # New structure: subdirectories by sample_id
-        logger.info(f"Found {len(subdirs)} subdirectories in profile directory")
-        for subdir in subdirs:
-            sample_id = subdir.name
-            if sample_id in sample_ids:
-                for mag_id in mag_ids:
-                    base = f"{sample_id}_{mag_id}_profiled.tsv"
-                    candidates = list(subdir.glob(base)) + list(
-                        subdir.glob(base + ".gz")
-                    )
-                    if candidates:
-                        profile_files.setdefault(sample_id, []).extend(
-                            map(str, candidates)
-                        )
-    # Log summary
-    total_files_found = sum(len(files) for files in profile_files.values())
-    samples_with_files = len(profile_files)
-
-    logger.info(
-        f"Profile file search complete: found {total_files_found} files for {samples_with_files}/{len(sample_ids)} samples"
-    )
-
-    return profile_files
 
 
 def get_terminal_samples(metadata_file, group, timepoint):
@@ -405,12 +343,13 @@ def calculate_per_subject_frequency_changes(
 
 def worker_wrapper(
     mag_data,
-    profile_files,
+    cache_dir,
     sample_ids,
+    timepoint,
     p_value_column,
     output_dir,
-    initial_profile_files=None,
     initial_sample_ids=None,
+    initial_timepoint=None,
     subject_mapping=None,
 ):
     """
@@ -422,18 +361,20 @@ def worker_wrapper(
     -----------
     mag_data : tuple
         Tuple of (mag_id, mag_sites_dataframe)
-    profile_files : dict
-        Dictionary mapping sample_id to profile file paths (terminal timepoint)
+    cache_dir : str
+        The run's allele_freq_cache/ directory (the single per-site source after QC)
     sample_ids : list
         List of sample IDs to process (terminal timepoint)
+    timepoint : str
+        Terminal timepoint label (names the cache file)
     p_value_column : str
         Column name for p-values
     output_dir : str
         Output directory
-    initial_profile_files : dict, optional
-        Dictionary mapping sample_id to profile file paths (initial timepoint)
     initial_sample_ids : list, optional
         List of sample IDs for initial timepoint
+    initial_timepoint : str, optional
+        Initial timepoint label (names its cache file)
     subject_mapping : dict, optional
         Mapping of subject_id to {'terminal': sample_id, 'initial': sample_id}
 
@@ -443,14 +384,15 @@ def worker_wrapper(
     """
     mag_id, mag_sites = mag_data
     return process_single_mag(
-        mag_id=mag_id,
-        mag_sites=mag_sites,
-        profile_files=profile_files,
-        sample_ids=sample_ids,
-        p_value_column=p_value_column,
-        output_dir=output_dir,
-        initial_profile_files=initial_profile_files,
+        mag_id,
+        mag_sites,
+        cache_dir,
+        sample_ids,
+        timepoint,
+        p_value_column,
+        output_dir,
         initial_sample_ids=initial_sample_ids,
+        initial_timepoint=initial_timepoint,
         subject_mapping=subject_mapping,
     )
 
@@ -461,66 +403,49 @@ def worker_wrapper(
 
 
 def load_profile_cache(
-    profile_files_dict: dict,
+    cache_dir: str,
     sample_id_list: list,
     mag_id: str,
+    timepoint: str,
+    sites: pd.DataFrame,
     timepoint_label: str,
 ) -> dict:
-    """
-    Load and cache profile data for a set of samples.
+    """Per-sample count tables at the significant sites, from the allele-frequency cache.
 
-    Parameters:
-    -----------
-    profile_files_dict : dict
-        Dictionary mapping sample_id to list of profile file paths
-    sample_id_list : list
-        List of sample IDs to load
-    mag_id : str
-        MAG identifier to filter profile files
-    timepoint_label : str
-        Label for logging (e.g., "terminal", "initial")
+    The cache is the single per-site source after QC (site-filtered, QC-passing
+    samples only).  Returns ``{sample_id: frame indexed by (contig, position)}``
+    with ``total_coverage`` and the four base counts, for the samples of
+    ``sample_id_list`` that have rows in ``mag_id``'s cache at ``timepoint``.
+    A sample with no rows there did not pass QC for the MAG: it is logged and
+    left out (the site loop then counts it as missing, as before).
 
-    Returns:
-    --------
-    dict : Dictionary mapping sample_id to indexed DataFrame
+    Example: two samples, one site c1:100 -> ``{"s1": frame with one row (c1, 100)}``
+    for each sample that has the position; a sample lacking the position has an
+    empty frame, and ``.loc`` raises KeyError for it, which the caller handles.
     """
+    rows = load_cache_sites(
+        cache_dir,
+        mag_id,
+        [timepoint],
+        sites=sites[["contig", "position"]].drop_duplicates(),
+        sample_ids=sample_id_list,
+        columns=["total_coverage", *NUCLEOTIDES],
+    )
+    roster = set(cache_samples(cache_dir, mag_id, timepoint))
     cache = {}
     for sample_id in sample_id_list:
-        if sample_id not in profile_files_dict:
+        if sample_id not in roster:
             logger.warning(
-                f"No profile files found for {timepoint_label} sample {sample_id}"
+                f"{timepoint_label} sample {sample_id} has no rows in the {mag_id} cache "
+                f"at {timepoint} (did not pass QC for this MAG)"
             )
             continue
-
-        # Filter profile files for this specific MAG ID
-        mag_specific_files = [
-            f for f in profile_files_dict[sample_id] if f"_{mag_id}_profiled.tsv" in f
-        ]
-
-        if len(mag_specific_files) == 0:
-            logger.warning(
-                f"No profile file found for {timepoint_label} sample {sample_id} and MAG {mag_id}"
-            )
-            continue
-        elif len(mag_specific_files) > 1:
-            raise ValueError(
-                f"Multiple profile files found for {timepoint_label} sample {sample_id} "
-                f"and MAG {mag_id}: {mag_specific_files}"
-            )
-
-        profile_file = mag_specific_files[0]
-        profile_data = pd.read_csv(
-            profile_file,
-            sep="\t",
-            dtype=PROFILE_DTYPES,
-            usecols=PROFILE_DTYPES.keys(),
-        )
-        # Filter for positions with total_coverage > 0
-        profile_data = profile_data[profile_data["total_coverage"] > 0]
-        # Index by (contig, position) for fast lookup
-        profile_data = profile_data.set_index(["contig", "position"])
-        cache[sample_id] = profile_data
-
+        # zero-coverage rows (hand-made inputs; the profiler never writes them) are
+        # not usable positions, as before
+        own = rows[(rows["sample_id"] == sample_id) & (rows["total_coverage"] > 0)]
+        cache[sample_id] = own[
+            ["contig", "position", "total_coverage", *NUCLEOTIDES]
+        ].set_index(["contig", "position"])
     return cache
 
 
@@ -675,12 +600,13 @@ def split_count_nucleotides(series: pd.Series) -> dict:
 def process_single_mag(
     mag_id,
     mag_sites,
-    profile_files,
+    cache_dir,
     sample_ids,
+    timepoint,
     p_value_column,
     output_dir,
-    initial_profile_files=None,
     initial_sample_ids=None,
+    initial_timepoint=None,
     subject_mapping=None,
 ):
     """
@@ -692,18 +618,20 @@ def process_single_mag(
         MAG identifier
     mag_sites : pd.DataFrame
         Sites for this MAG
-    profile_files : dict
-        Dictionary mapping sample_id to profile file paths (terminal timepoint)
+    cache_dir : str
+        The run's allele_freq_cache/ directory (the single per-site source after QC)
     sample_ids : list
         List of sample IDs to process (terminal timepoint)
+    timepoint : str
+        Terminal timepoint label (names the cache file)
     p_value_column : str
         Column name for p-values
     output_dir : str
         Output directory
-    initial_profile_files : dict, optional
-        Dictionary mapping sample_id to profile file paths (initial timepoint)
     initial_sample_ids : list, optional
         List of sample IDs for initial timepoint
+    initial_timepoint : str, optional
+        Initial timepoint label (names its cache file)
     subject_mapping : dict, optional
         Mapping of subject_id to {'terminal': sample_id, 'initial': sample_id}
 
@@ -714,12 +642,18 @@ def process_single_mag(
     use_freq_change = subject_mapping is not None and len(subject_mapping) > 0
 
     # Load profile caches
-    terminal_cache = load_profile_cache(profile_files, sample_ids, mag_id, "terminal")
-
+    sites = (
+        mag_sites if len(mag_sites) else pd.DataFrame(columns=["contig", "position"])
+    )
+    terminal_cache = (
+        load_profile_cache(cache_dir, sample_ids, mag_id, timepoint, sites, "terminal")
+        if len(sites)
+        else {}
+    )
     initial_cache = {}
-    if use_freq_change and initial_profile_files and initial_sample_ids:
+    if use_freq_change and initial_sample_ids and initial_timepoint and len(sites):
         initial_cache = load_profile_cache(
-            initial_profile_files, initial_sample_ids, mag_id, "initial"
+            cache_dir, initial_sample_ids, mag_id, initial_timepoint, sites, "initial"
         )
 
     # Process each significant site
@@ -853,7 +787,7 @@ def process_single_mag(
         "intermediate_output": (
             str(intermediate_output_file) if not intermediate_df.empty else None
         ),
-        "samples_processed": len(sample_ids),
+        "samples_processed": len(terminal_cache),
     }
 
     if use_freq_change:
@@ -861,6 +795,61 @@ def process_single_mag(
         result["subjects_used"] = len(subject_mapping)
 
     return result
+
+
+# The two name columns of a p-value summary table: the group, or the timepoint, a
+# row's test was run on ("" when the test is not about one group / one timepoint).
+NAME_COLUMNS = ("group_analyzed", "timepoint_analyzed")
+
+
+def load_significant_sites(path) -> pd.DataFrame:
+    """Read a p-value summary table, with its two name columns as text.
+
+    ``group_analyzed`` and ``timepoint_analyzed`` hold names, never numbers: a
+    timepoint called "20" must stay the text "20", and an empty cell must be the
+    empty string (pandas reads it as missing).  Every other column is read as
+    pandas sees fit.
+
+    Example: a between-groups CMH table with timepoints "20" and "40" comes back
+    with ``timepoint_analyzed`` = "20" / "40" and ``group_analyzed`` = "".
+    """
+    # ``dtype`` ignores a name that is not a column of the file.
+    sites = pd.read_csv(path, sep="\t", dtype={col: str for col in NAME_COLUMNS})
+    for col in NAME_COLUMNS:
+        if col in sites.columns:
+            sites[col] = sites[col].fillna("").astype(str)
+    return sites
+
+
+def keep_rows_named(sites: pd.DataFrame, column: str, wanted: str) -> pd.DataFrame:
+    """Keep the rows of ``sites`` whose ``column`` equals the name ``wanted``.
+
+    Used for ``--group_analyzed`` (one group's rows of a within-group test) and
+    ``--timepoint_analyzed`` (one timepoint's rows of a between-groups CMH table,
+    which holds every site once per timepoint).
+
+    Raises:
+        ValueError: the table has no such column, or no row carries the name.
+            A filter that was asked for is never ignored.
+
+    Example: rows (site 10, "pre"), (site 10, "post"), (site 20, "post") with
+    ``column="timepoint_analyzed"``, ``wanted="post"`` -> the two "post" rows.
+    """
+    if column not in sites.columns:
+        raise ValueError(
+            f"Cannot filter on '{column}' = '{wanted}': the significant-sites table has "
+            f"no '{column}' column. Columns found: {list(sites.columns)}"
+        )
+    kept = sites[sites[column].astype(str) == str(wanted)].copy()
+    logger.info(
+        f"Filtered by {column} '{wanted}': {len(kept):,}/{len(sites):,} sites remain"
+    )
+    if kept.empty:
+        raise ValueError(
+            f"No sites found for {column} '{wanted}'. "
+            f"Names in the table: {sorted(sites[column].astype(str).unique())}"
+        )
+    return kept
 
 
 def main():
@@ -880,11 +869,9 @@ def main():
     )
 
     parser.add_argument(
-        "--profile_dir",
-        help="Directory containing nucleotide frequency profiles for each sample (organized in subdirectories by sample_id)",
-        type=str,
+        "--cache_dir",
         required=True,
-        metavar="directory",
+        help="The run's allele_freq_cache/ directory (the single per-site source after QC)",
     )
 
     parser.add_argument(
@@ -972,7 +959,22 @@ def main():
 
     parser.add_argument(
         "--group_analyzed",
-        help="Optional group name to filter significant sites by the 'group_analyzed' column if present",
+        help=(
+            "Optional group name: keep only the significant sites whose "
+            "'group_analyzed' column holds it (the group of a within-group test)."
+        ),
+        type=str,
+        default=None,
+        metavar="string",
+    )
+
+    parser.add_argument(
+        "--timepoint_analyzed",
+        help=(
+            "Optional timepoint name: keep only the significant sites whose "
+            "'timepoint_analyzed' column holds it. A between-groups CMH table of a "
+            "two-timepoint run lists every site once per timepoint; use this to pick one."
+        ),
         type=str,
         default=None,
         metavar="string",
@@ -1005,8 +1007,8 @@ def main():
         if not Path(file_path).exists():
             raise FileNotFoundError(f"Input file not found: {file_path}")
 
-    if not Path(args.profile_dir).exists():
-        raise FileNotFoundError(f"Profile directory not found: {args.profile_dir}")
+    if not Path(args.cache_dir).exists():
+        raise FileNotFoundError(f"Cache directory not found: {args.cache_dir}")
 
     # Create output directory
     output_path = Path(args.output)
@@ -1016,7 +1018,7 @@ def main():
 
     # Load significant sites
     logger.info("Loading significant sites table")
-    significant_sites = pd.read_csv(args.significant_sites, sep="\t")
+    significant_sites = load_significant_sites(args.significant_sites)
 
     if significant_sites.empty:
         raise ValueError("Significant sites file is empty")
@@ -1064,31 +1066,22 @@ def main():
                 f"test_type column not found in significant_sites file. Ignoring --test_type filter."
             )
 
-    # Filter by group_analyzed if specified
+    # Narrow to one group and/or one timepoint if asked.  A filter that cannot be
+    # applied (column missing, or no row left) stops the step; it is never ignored.
     if args.group_analyzed:
-        if "group_analyzed" in significant_sites.columns:
-            initial_count = len(significant_sites)
-            significant_sites = significant_sites[
-                significant_sites["group_analyzed"] == args.group_analyzed
-            ].copy()
-            logger.info(
-                f"Filtered by group_analyzed '{args.group_analyzed}': {len(significant_sites)}/{initial_count} sites remain"
-            )
-            if significant_sites.empty:
-                raise ValueError(
-                    f"No sites found for group_analyzed '{args.group_analyzed}'"
-                )
-        else:
-            logger.warning(
-                f"group_analyzed column not found in significant_sites file. Ignoring --group_analyzed filter."
-            )
+        significant_sites = keep_rows_named(
+            significant_sites, "group_analyzed", args.group_analyzed
+        )
+    if args.timepoint_analyzed:
+        significant_sites = keep_rows_named(
+            significant_sites, "timepoint_analyzed", args.timepoint_analyzed
+        )
 
     # Get matching samples from metadata
     terminal_samples = get_terminal_samples(args.metadata, args.group, args.timepoint)
 
     # Get initial timepoint samples and subject mapping if frequency change analysis is requested
     initial_samples = None
-    initial_profile_files = None
     subject_mapping = None
     use_freq_change = args.initial_timepoint is not None
 
@@ -1110,25 +1103,6 @@ def main():
     # Find profile files for specific MAG IDs from significant sites
     mag_groups = significant_sites.groupby("mag_id")
     mag_ids = list(mag_groups.groups.keys())
-    profile_files = find_profile_files(args.profile_dir, terminal_samples, mag_ids)
-
-    if not profile_files:
-        raise ValueError(
-            f"No profile files found for terminal samples in {args.profile_dir}"
-        )
-
-    # Find profile files for initial timepoint samples
-    if use_freq_change:
-        initial_profile_files = find_profile_files(
-            args.profile_dir, initial_samples, mag_ids
-        )
-        if not initial_profile_files:
-            raise ValueError(
-                f"No profile files found for initial timepoint samples in {args.profile_dir}"
-            )
-
-    # Optimize CPU usage: use minimum of specified CPUs and number of MAGs
-    # to avoid wasting resources when there are fewer MAGs than CPUs
     effective_cpus = min(args.cpus, len(mag_ids))
 
     logger.info(
@@ -1142,17 +1116,20 @@ def main():
 
     # Process MAGs in parallel using multiprocessing
     all_results = []
-    with multiprocessing.Pool(processes=effective_cpus) as pool:
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(processes=effective_cpus) as pool:
         # Use functools.partial to bind shared arguments to top-level worker function
         # This ensures the worker is picklable on macOS/Windows (spawn start method)
         func = partial(
             worker_wrapper,
-            profile_files=profile_files,
+            cache_dir=str(args.cache_dir),
             sample_ids=terminal_samples,
+            timepoint=args.timepoint,
             p_value_column=args.p_value_column,
             output_dir=args.output,
-            initial_profile_files=initial_profile_files,
             initial_sample_ids=initial_samples,
+            initial_timepoint=args.initial_timepoint,
             subject_mapping=subject_mapping,
         )
 

@@ -1,5 +1,5 @@
 {% set name = "alleleflux" %}
-{% set version = "0.1.4" %}
+{% set version = "0.2.0" %}
 
 # Build with: conda build conda-recipe/ -c conda-forge -c bioconda --no-anaconda-upload
 
@@ -9,7 +9,10 @@ package:
 
 source:
   url: https://github.com/MoellerLabPU/AlleleFlux/archive/refs/tags/v{{ version }}.tar.gz
-  sha256: 57a1861520e83a9bb1ad884a91b5ac1b9ad8a9724161c3a640d0470ba9ed3b2d
+  # The checksum of the v0.2.0 source archive.  It can only be computed once
+  # the v0.2.0 tag exists on GitHub:
+  #   curl -sL <the url above> | sha256sum
+  sha256: REPLACE_WITH_SHA256_OF_THE_v0.2.0_ARCHIVE
   # For local testing:
   # path: ..
 
@@ -22,29 +25,34 @@ build:
 
 requirements:
   host:
-    - python >=3.9
+    - python >=3.10
     - pip
     - setuptools >=64.0.0
     - wheel
   run:
-    - python >=3.9
+    - python >=3.10
     # Core scientific stack (conda-forge)
     - numpy
     - pandas
+    - pyarrow
     - scipy
     - matplotlib-base
     - seaborn
+    - plotnine
     - statsmodels
     - tqdm
     - intervaltree
     - click
     - questionary
     - pyyaml
+    - jinja2
     # Bioinformatics (bioconda)
     - pysam
+    - samtools
     - biopython
     # Workflow management (bioconda)
     - snakemake-minimal >=8.0.0
+    - snakemake-executor-plugin-slurm
     - snakemake-executor-plugin-cluster-generic
     # R integration (conda-forge)
     - rpy2
@@ -60,48 +68,53 @@ test:
   commands:
     # Main CLI
     - alleleflux --help > /dev/null 2>&1
-    # Analysis scripts
+    # Every command-line tool the package installs (the
+    # [project.scripts] table of pyproject.toml, in its order)
     - alleleflux-profile --help > /dev/null 2>&1
     - alleleflux-allele-freq --help > /dev/null 2>&1
+    - alleleflux-cache-allele-freq --help > /dev/null 2>&1
     - alleleflux-scores --help > /dev/null 2>&1
     - alleleflux-taxa-scores --help > /dev/null 2>&1
     - alleleflux-gene-scores --help > /dev/null 2>&1
     - alleleflux-outliers --help > /dev/null 2>&1
     - alleleflux-cmh-scores --help > /dev/null 2>&1
-    # Preprocessing scripts
+    - alleleflux-regional-contrast --help > /dev/null 2>&1
+    - alleleflux-regional-contrast-summary --help > /dev/null 2>&1
+    - alleleflux-pairwise-ani --help > /dev/null 2>&1
+    - alleleflux-strain-turnover --help > /dev/null 2>&1
+    - alleleflux-replacement-classification --help > /dev/null 2>&1
+    - alleleflux-baseline-presence --help > /dev/null 2>&1
+    - alleleflux-rising-origin --help > /dev/null 2>&1
+    - alleleflux-gene-de-novo --help > /dev/null 2>&1
+    - alleleflux-plot-scores --help > /dev/null 2>&1
+    - alleleflux-run-report --help > /dev/null 2>&1
     - alleleflux-metadata --help > /dev/null 2>&1
     - alleleflux-qc --help > /dev/null 2>&1
     - alleleflux-eligibility --help > /dev/null 2>&1
+    - alleleflux-permute-metadata --help > /dev/null 2>&1
     - alleleflux-preprocess-between-groups --help > /dev/null 2>&1
     - alleleflux-preprocess-within-group --help > /dev/null 2>&1
     - alleleflux-preprocessing-eligibility --help > /dev/null 2>&1
     - alleleflux-p-value-summary --help > /dev/null 2>&1
-    # Statistics scripts
+    - alleleflux-significant-sites-summary --help > /dev/null 2>&1
     - alleleflux-lmm --help > /dev/null 2>&1
     - alleleflux-single-sample --help > /dev/null 2>&1
     - alleleflux-two-sample-paired --help > /dev/null 2>&1
     - alleleflux-two-sample-unpaired --help > /dev/null 2>&1
     - alleleflux-cmh --help > /dev/null 2>&1
-    # Evolution scripts
     - alleleflux-dnds-from-timepoints --help > /dev/null 2>&1
-    # Accessory scripts
+    - alleleflux-dnds-rollup --help > /dev/null 2>&1
     - alleleflux-create-mag-mapping --help > /dev/null 2>&1
     - alleleflux-add-bam-path --help > /dev/null 2>&1
     - alleleflux-coverage-allele-stats --help > /dev/null 2>&1
     - alleleflux-list-mags --help > /dev/null 2>&1
     - alleleflux-positions-qc --help > /dev/null 2>&1
+    - alleleflux-site-filter-summary --help > /dev/null 2>&1
     - alleleflux-copy-profiles --help > /dev/null 2>&1
-    # Visualization scripts
     - alleleflux-prepare-metadata --help > /dev/null 2>&1
     - alleleflux-terminal-nucleotide --help > /dev/null 2>&1
     - alleleflux-track-alleles --help > /dev/null 2>&1
     - alleleflux-plot-trajectories --help > /dev/null 2>&1
-    # Test Snakemake workflow files
-    - |
-      python - <<'PY'
-      import alleleflux, sys
-      from pathlib import Path
-      from alleleflux.workflow import get_snakefile, get_template_path
 
       pkg = Path(alleleflux.__file__).parent
 

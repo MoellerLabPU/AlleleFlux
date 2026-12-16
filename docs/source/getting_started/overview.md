@@ -1,203 +1,161 @@
 # Overview
 
-## What is AlleleFlux?
+AlleleFlux finds genes under natural selection in microbial communities, using allele frequencies from shotgun metagenomic data. This page explains what it measures, which study designs it supports and the terms used throughout the documentation. To start using it, go to [Installation](installation.md) and then the [Quickstart](quickstart.md).
 
-AlleleFlux is a bioinformatics toolkit for analyzing allele frequency changes in metagenomic data. It quantifies evolutionary dynamics across timepoints and experimental groups, providing statistical methods and scoring systems to identify genes under natural selection in microbial populations.
+## What AlleleFlux does
 
-AlleleFlux was developed to fill a gap in the metagenomics toolkit: while many tools exist for taxonomic profiling and functional annotation, few provide the statistical framework needed to detect **parallel evolution** and **directional selection** from longitudinal shotgun metagenomic data.
+AlleleFlux reads your sequencing reads mapped to MAGs (metagenome-assembled genomes: draft genomes rebuilt from metagenomic data). For every position of every MAG it counts the bases in each sample, then tests whether allele frequencies change in parallel across replicates or differ between your groups.
 
-## Key Features
+It reports:
 
-### Analysis Capabilities
+- **Parallelism scores**: how many sites change the same way across the replicates of one group.
+- **Divergence scores**: how many sites differ between two groups.
+- **dN/dS ratios**: whether the changes alter proteins more or less often than chance would predict (Nei-Gojobori 1986; longitudinal data).
+- **Scores per taxon**: the same scores summed from phylum to species, using GTDB-Tk classifications.
+- **Gene scores** (optional) and **outlier genes** (experimental, off by default): genes with more significant sites than their genome.
 
-- **Single-timepoint and longitudinal** study designs
-- **Parallelism scoring** -- detect consistent allele changes across replicates within a group
-- **Divergence scoring** -- quantify allele frequency differences between experimental groups
-- **Outlier gene detection** -- identify genes with exceptionally high scores (putative targets of selection)
-- **dN/dS ratio calculation** -- measure selection pressure via non-synonymous to synonymous substitution rates (Nei-Gojobori 1986)
-- **Taxonomic aggregation** -- summarize scores from phylum to species level using GTDB-Tk classifications
+AlleleFlux was built because few tools detect **parallel evolution** and **directional selection** from longitudinal shotgun metagenomic data.
 
-### Statistical Methods
+## Choose your study design
 
-| Test | Use Case | Data Type |
-|------|----------|-----------|
-| Two-sample unpaired (t-test, Mann-Whitney U) | Independent group comparison | Single or longitudinal |
-| Two-sample paired (paired t-test, Wilcoxon) | Matched sample comparison | Longitudinal |
-| Single-sample (one-sample t-test) | Within-group deviation from reference | Longitudinal |
-| Linear Mixed Models (LMM) | Repeated measures with random effects | Longitudinal |
-| Cochran-Mantel-Haenszel (CMH) | Stratified categorical analysis | Longitudinal |
+Set the design with `analysis.data_type` in the configuration file.
 
-### Quality Control
+### One timepoint: `data_type: "single"`
 
-- Coverage breadth-based sample filtering
-- MAG eligibility determination per statistical test
-- Position-level preprocessing with configurable thresholds
-- FDR correction (Benjamini-Hochberg) with optional per-MAG grouping
+Compare allele frequencies between groups sampled once (for example treatment vs. control).
 
-## How It Works
+- **Tests**: two-sample unpaired (t-test, Mann-Whitney U), two-sample paired (paired t-test, Wilcoxon; the groups matched by replicate), LMM and CMH, all between the two groups.
+- **Scores**: divergence scores.
+- **Config**: one entry per timepoint, `- timepoint: "end"`.
 
-AlleleFlux implements a unified Snakemake pipeline that orchestrates the complete analysis in two major steps. The following diagram shows the full data flow from input files through final results:
+### Several timepoints: `data_type: "longitudinal"`
+
+Follow the same subjects over time and compare each subject's earlier and later sample.
+
+- **Tests between the groups**: two-sample unpaired, two-sample paired, LMM and CMH, on each replicate's change.
+- **Tests inside each group**: single-sample (one-sample t-test, Wilcoxon), LMM across time and CMH across time.
+- **Scores**: parallelism scores (inside each group), divergence scores (between the groups) and dN/dS ratios.
+- **Config**: one entry per comparison, giving its two timepoints as `earlier:` and `later:`. The later timepoint is the derived state: changes are measured from earlier to later.
+
+```yaml
+analysis:
+  data_type: longitudinal
+  timepoints_combinations:
+    - earlier: pre
+      later: post
+```
+
+## Statistical tests at a glance
+
+| Test | What it compares | Data type |
+|------|------------------|-----------|
+| Two-sample unpaired (t-test, Mann-Whitney U) | The two groups, replicates treated as independent | Single or longitudinal |
+| Two-sample paired (paired t-test, Wilcoxon) | The two groups, matched replicate by replicate | Single or longitudinal |
+| Linear mixed model (LMM) | The two groups, with a random effect per replicate | Single or longitudinal |
+| Cochran-Mantel-Haenszel (CMH) | Base counts of the two groups, stratified by replicate | Single or longitudinal |
+| Single-sample (one-sample t-test, Wilcoxon) | One group's change against zero | Longitudinal |
+| LMM across time, CMH across time | One group's earlier against later samples | Longitudinal |
+
+See the [Statistical Tests Reference](../reference/statistical_tests.md) for details and the [Use Cases](../examples/use_cases.md#when-the-mixed-model-can-be-used) page for when the mixed model can be used.
+
+## Key terms
+
+### MAGs (metagenome-assembled genomes)
+
+Each MAG stands for one microbial population. AlleleFlux analyses every MAG on its own. A mapping file links each contig to its MAG.
+
+### Parallelism score
+
+The share of a MAG's sites whose allele frequencies change significantly inside one group. A high score means the same alleles rose or fell across independent replicates: a sign of selection rather than random drift. Scores exist per MAG, per taxon and, optionally, per gene.
+
+### Divergence score
+
+The share of a MAG's sites whose allele frequencies differ significantly between two groups. A high score points to group-specific selection.
+
+### dN/dS ratio
+
+The rate of protein-changing (non-synonymous, dN) against silent (synonymous, dS) changes:
+
+- **dN/dS > 1**: positive selection; protein changes are favoured.
+- **dN/dS = 1**: neutral evolution.
+- **dN/dS < 1**: purifying selection; protein changes are removed.
+
+AlleleFlux compares each subject's earlier and later sample at the significant sites (Nei-Gojobori method).
+
+### Eligibility
+
+Not every MAG has enough data for every test. For each comparison, an eligibility table says which MAGs have enough replicates passing quality control for each test. Only those MAGs are tested.
+
+## What you can use it for
+
+- **Experimental evolution**: microbial adaptation under controlled conditions.
+- **Longitudinal microbiome studies**: allele frequency changes during diet changes, antibiotic treatment, disease or environmental change.
+- **Group comparisons**: genes that evolve differently between treatment and control.
+- **Selection targets**: genes under positive or purifying selection.
+
+For worked examples, see the [Tutorial](../examples/tutorial.md), [Use Cases](../examples/use_cases.md) and [Interpreting Results](../usage/interpreting_results.md).
+
+## Requirements
+
+- Python >= 3.10
+- R (for CMH tests via rpy2)
+- samtools (for profiling)
+- Snakemake >= 8.0
+- See [Installation](installation.md) for the full list
+
+## Next steps
+
+- [Installation](installation.md): install AlleleFlux
+- [Quickstart](quickstart.md): run your first analysis
+- [Input Preparation](../usage/input_preparation.md): prepare your data
+
+## Details
+
+### How the workflow runs
+
+AlleleFlux is one Snakemake workflow. It runs in two stages:
 
 ```text
 BAM files + FASTA + Metadata
     |
     v
-Step 1: Profiling -> Metadata -> QC -> Eligibility (checkpoint)
+Stage 1: Profiling -> Metadata -> QC -> Eligibility (checkpoint)
     |
     v
-Step 2: Allele Analysis -> Preprocessing -> Statistical Tests -> Scoring -> Gene Analysis -> dN/dS
-                                                |
-                                 +--------------+--------------+
-                                 v              v              v
-                           Between-groups  Within-group    CMH tests
-                           (unpaired/LMM)  (single/paired) (stratified)
-                                 |              |              |
-                                 +--------------+--------------+
-                                                v
-                                      P-value Summary (FDR)
-                                                v
-                                       Scores + Outliers
-                                                v
-                                     Visualization (optional)
+Stage 2: Allele Analysis -> Preprocessing -> Statistical Tests -> P-value Summary -> Scores
+                                                 |
+                                  +--------------+--------------+
+                                  v                             v
+                           Between groups                 Inside each group
+                  (unpaired, paired, LMM, CMH)   (single-sample, LMM/CMH across time;
+                                                        longitudinal data)
 ```
 
-**Step 1: Profiling and Quality Control**
+**Stage 1: profiling and quality control**
 
-1. **Profiling** -- Extract per-position allele counts (A, C, G, T) from BAM files for each MAG using pysam. Each position records the total coverage and individual nucleotide counts.
-2. **Metadata Generation** -- Build per-MAG sample metadata files linking profile paths to the experimental design (sample IDs, groups, timepoints).
-3. **Quality Control** -- Filter samples by coverage breadth and depth thresholds. Samples that fail QC are excluded from downstream analysis.
-4. **Eligibility** -- Determine which MAGs have sufficient passing samples for each statistical test type. This checkpoint gates entry into Step 2, ensuring only well-supported MAGs proceed.
+1. **Profiling**: count the bases (A, C, G, T) at every position of every MAG in each BAM file, with `samtools mpileup`.
+2. **Sample lists**: write, for each MAG and timepoint, the list of samples and their profiles.
+3. **Quality control**: keep the samples whose coverage breadth and depth pass the thresholds.
+4. **Eligibility**: decide which MAGs have enough passing replicates for each test. Only those MAGs go on to stage 2.
 
-**Step 2: Analysis and Scoring**
+**Stage 2: analysis and scoring**
 
-5. **Allele Frequency Analysis** -- Compute allele frequency changes across samples and timepoints for each eligible MAG.
-6. **Preprocessing** -- Apply position-level filters (e.g., minimum coverage, minimum allele count) and prepare data structures for statistical testing.
-7. **Statistical Testing** -- Apply the appropriate tests based on experimental design: between-group tests (unpaired t-test, Mann-Whitney U, LMM), within-group tests (paired t-test, Wilcoxon, single-sample), and CMH tests for stratified categorical analysis.
-8. **P-value Summary** -- Aggregate test results across all positions and apply FDR correction (Benjamini-Hochberg) to control for multiple testing.
-9. **Scoring** -- Calculate parallelism and divergence scores at MAG, taxon, and gene levels using the corrected p-values.
-10. **Outlier Detection** -- Identify genes with significantly elevated scores using binomial and Poisson tests, flagging putative targets of selection.
-11. **dN/dS Analysis** -- Calculate evolutionary rates for genes using the Nei-Gojobori method, distinguishing synonymous from non-synonymous substitutions.
-12. **Visualization** -- Generate allele frequency trajectory plots (line, box, violin) for genes and positions of interest.
+5. **Allele frequency analysis**: compute allele frequencies, and for longitudinal data each replicate's change from the earlier to the later timepoint.
+6. **Preprocessing** (optional, on by default): drop sites that a quick screening test (`statistics.filter_type`, `statistics.max_zero_count`) finds unlikely to be significant.
+7. **Statistical testing**: run the switched-on tests: between the groups (unpaired, paired, LMM, CMH) and, for longitudinal data, inside each group (single-sample, LMM across time, CMH across time).
+8. **P-value summary**: one table per test with each site's smallest p-value and its Benjamini-Hochberg q-value (FDR).
+9. **Scoring**: parallelism and divergence scores per MAG and per taxon: the share of a MAG's tested sites whose p-value is below `statistics.p_value_threshold`. The CMH test between groups on longitudinal data counts differently; see [Statistical Tests](../reference/statistical_tests.md).
+10. **Gene scores and outlier genes** (optional; outlier genes are experimental): the same scores per gene, and genes with more significant sites than their genome.
+11. **dN/dS analysis** (longitudinal data): synonymous and non-synonymous changes at the significant sites, per subject.
+12. **Figures**: score heatmaps and boxplots per comparison, and one HTML run report.
 
-The workflow automatically parallelizes across samples and MAGs, handles checkpointing and restarts, and supports both local execution and HPC clusters (SLURM).
+Allele frequency trajectory plots are made with separate tools; see the [Visualization Guide](../usage/visualization_guide.md).
 
-## Supported Study Designs
+The workflow runs MAGs and samples side by side, resumes after an interruption, and runs on a workstation or a SLURM cluster.
 
-AlleleFlux supports two primary study designs, configured via the `data_type` parameter in the configuration file:
+### Quality control in short
 
-### Single-Timepoint (`data_type: "single"`)
-
-Compare allele frequencies between experimental groups at a single timepoint. This design is appropriate when:
-
-- You have cross-sectional data with two or more groups (e.g., treatment vs. control)
-- No longitudinal sampling was performed
-- You want to identify positions where allele frequencies differ significantly between groups
-
-**Available tests:** Two-sample unpaired (t-test, Mann-Whitney U), LMM
-
-**Scores produced:** Divergence scores quantifying between-group allele frequency differences
-
-### Longitudinal (`data_type: "longitudinal"`)
-
-Track allele frequency changes over multiple timepoints within and between groups. This design is appropriate when:
-
-- You have repeated samples from the same subjects/replicates over time
-- You want to detect parallel evolutionary trajectories across replicates
-- You want to compare the direction and magnitude of allele frequency changes between groups
-
-**Available tests:** Two-sample unpaired, two-sample paired, single-sample, LMM, CMH
-
-**Scores produced:** Parallelism scores (within-group consistency), divergence scores (between-group differences), and dN/dS ratios
-
-**Configuration:** Longitudinal analyses require specifying `timepoints_combinations` in the config -- a list of timepoint pairs (e.g., pre vs. post) with a `focus` timepoint indicating the direction of change.
-
-## Key Concepts
-
-### MAGs (Metagenome-Assembled Genomes)
-
-AlleleFlux operates on MAGs -- draft genomes reconstructed from metagenomic assemblies. Each MAG represents a microbial population, and allele frequency analysis is performed independently per MAG. A MAG-to-contig mapping file links assembled contigs to their parent MAGs.
-
-### Parallelism Scores
-
-Parallelism scores measure the consistency of allele frequency changes across biological replicates within a group. A high parallelism score at a genomic position indicates that the same allele increased (or decreased) in frequency across multiple independent replicates, suggesting deterministic rather than stochastic change. Scores are computed at the position level and aggregated to gene, MAG, and taxonomic levels.
-
-### Divergence Scores
-
-Divergence scores quantify how much allele frequencies differ between experimental groups (e.g., treatment vs. control). High divergence at a position means the groups have shifted in opposite directions or to different magnitudes, indicating group-specific selective pressures. Like parallelism scores, these are aggregated across genomic levels.
-
-### dN/dS Ratios
-
-The ratio of non-synonymous (dN) to synonymous (dS) substitution rates provides insight into the type of selection acting on a gene:
-
-- **dN/dS > 1** -- Positive (diversifying) selection: non-synonymous changes are favored
-- **dN/dS = 1** -- Neutral evolution: no selective pressure distinguishing synonymous from non-synonymous changes
-- **dN/dS < 1** -- Purifying (negative) selection: non-synonymous changes are removed
-
-AlleleFlux calculates dN/dS using the Nei-Gojobori method, comparing allele frequencies between timepoints to estimate substitution rates.
-
-### Eligibility
-
-Not all MAGs have sufficient data for every statistical test. The eligibility system evaluates each MAG against test-specific criteria (e.g., minimum number of samples per group, paired samples across timepoints) and produces eligibility tables that gate which MAGs enter which analyses. This prevents unreliable results from underpowered tests.
-
-## Architecture
-
-```text
-                            AlleleFlux Pipeline
- ┌─────────────────────────────────────────────────────────────────┐
- │                                                                 │
- │  STEP 1: Profiling & QC                                        │
- │  ━━━━━━━━━━━━━━━━━━━━━━                                        │
- │  BAM files ──► Profile MAGs ──► Generate Metadata ──► QC       │
- │                                                       │        │
- │                                              Eligibility Table  │
- │                                                       │        │
- │  STEP 2: Analysis & Scoring                           ▼        │
- │  ━━━━━━━━━━━━━━━━━━━━━━━━━━                                    │
- │  Allele Frequency Analysis ──► Preprocessing ──► Tests         │
- │                                                  │             │
- │                              ┌───────────────────┼──────┐      │
- │                              ▼                   ▼      ▼      │
- │                         Two-sample            LMM     CMH      │
- │                        (paired/unpaired)                       │
- │                              │                   │      │      │
- │                              └───────────────────┼──────┘      │
- │                                                  ▼             │
- │                              P-value Summary (FDR correction)  │
- │                                                  │             │
- │                              ┌───────────────────┼──────┐      │
- │                              ▼                   ▼      ▼      │
- │                           Scores            Gene     dN/dS     │
- │                         (MAG/Taxa)         Scores   Analysis   │
- │                                              │                 │
- │                                              ▼                 │
- │                                      Outlier Detection         │
- │                                              │                 │
- │                                              ▼                 │
- │                                      Visualization             │
- │                                   (Allele Trajectories)        │
- └─────────────────────────────────────────────────────────────────┘
-```
-
-## Use Cases
-
-AlleleFlux is designed for:
-
-- **Experimental evolution studies** -- Track microbial adaptation under controlled conditions
-- **Longitudinal microbiome studies** -- Monitor allele frequency changes during diet interventions, antibiotic treatment, disease progression, or environmental change
-- **Comparative group analysis** -- Identify differentially evolving genes between treatment and control groups
-- **Selection target discovery** -- Find genes under strong positive or purifying selection in metagenomic data
-
-For example workflows, see [Tutorial](../examples/tutorial.md), [Use Cases](../examples/use_cases.md), and [Interpreting Results](../usage/interpreting_results.md).
-
-## Requirements
-
-- Python >= 3.9
-- R (for CMH tests via rpy2)
-- Snakemake >= 8.0
-- See [Installation](installation.md) for complete dependency information
-
-## Next Steps
-
-- [Installation](installation.md) -- Install AlleleFlux
-- [Quickstart](quickstart.md) -- Run your first analysis
-- [Input Preparation](../usage/input_preparation.md) -- Prepare your data
+- Samples are filtered by coverage breadth and depth.
+- Each MAG's eligibility is decided per test.
+- Optional site-level preprocessing runs before the tests.
+- p-values get a Benjamini-Hochberg correction, over all sites or per MAG (`statistics.fdr_group_by_mag_id`).

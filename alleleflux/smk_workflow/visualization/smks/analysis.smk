@@ -42,18 +42,21 @@ checkpoint terminal_analysis:
     input:
         metadata = config["metadata"],
         sig_sites = config["significant_sites_file"],
-        profile_dir = config["profile_dir"], 
     output:
         # The script generates a summary file. We use this as the target.
         summary = os.path.join(config["output_dir"], "terminal_nucleotide","terminal_nucleotide_analysis_summary.tsv"),
     params:
         out_dir = directory(os.path.join(config["output_dir"], "terminal_nucleotide")),
+        # the run's allele-frequency cache: the single per-site source after QC
+        cache_dir = config["cache_dir"],
         group = config["analysis_params"]["group"],
         time = config["analysis_params"]["timepoint"],
         p_col = config["analysis_params"].get("p_value_column", "q_value"),
         p_val = config["analysis_params"].get("p_value_threshold", 0.05),
         test = config["analysis_params"].get("test_type", "two_sample_paired_tTest"),
         group_analyzed_arg = f"--group_analyzed {config['analysis_params']['group_analyzed']}" if config["analysis_params"].get("group_analyzed") else "",
+        # Optional: one timepoint of a between-groups CMH table (it lists every site once per timepoint)
+        timepoint_analyzed_arg = f"--timepoint_analyzed {config['analysis_params']['timepoint_analyzed']}" if config["analysis_params"].get("timepoint_analyzed") else "",
         # Optional: initial timepoint for frequency change method
         initial_tp_arg = f"--initial_timepoint {config['analysis_params']['initial_timepoint']}" if config["analysis_params"].get("initial_timepoint") else ""
     threads: config["resources"]["threads_per_job"]
@@ -63,7 +66,7 @@ checkpoint terminal_analysis:
         """
         alleleflux-terminal-nucleotide \
             --significant_sites {input.sig_sites} \
-            --profile_dir {input.profile_dir} \
+            --cache_dir {params.cache_dir} \
             --group {params.group} \
             --timepoint {params.time} \
             --metadata {input.metadata} \
@@ -72,6 +75,7 @@ checkpoint terminal_analysis:
             --p_value_threshold {params.p_val} \
             --test-type {params.test} \
             {params.group_analyzed_arg} \
+            {params.timepoint_analyzed_arg} \
             {params.initial_tp_arg} \
             --cpus {threads} \
             --log-level INFO
@@ -89,6 +93,7 @@ rule track_allele_frequencies:
         long = os.path.join(config["output_dir"], "track_freqs" , "{mag_id}_frequency_table.long.tsv")
     params:
         out_dir = os.path.join(config["output_dir"], "track_freqs"),
+        cache_dir = config["cache_dir"],
         mag_id = "{mag_id}",
         anchor_col = config["tracking_params"]["anchor_column"],
         min_cov = config["tracking_params"]["min_cov_per_site"]
@@ -100,6 +105,7 @@ rule track_allele_frequencies:
         alleleflux-track-alleles \
             --mag-id {params.mag_id} \
             --anchor-file {input.anchor_file} \
+            --cache-dir {params.cache_dir} \
             --metadata {input.metadata} \
             --output-dir {params.out_dir} \
             --anchor-column {params.anchor_col} \

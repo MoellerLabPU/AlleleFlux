@@ -1,5 +1,9 @@
 # Regional Contrast Analysis
 
+:::{warning}
+**Experimental.** Regional contrast analysis was not used or benchmarked in the AlleleFlux publication. It is off by default (`analysis.use_regional_contrast: False`); set it to `True` to opt in, and interpret results with care.
+:::
+
 ## Overview
 
 Regional contrast analysis detects **genes or genomic windows with differential allele-frequency evolution** between treatment and control groups across paired hosts (e.g., biological replicates). It is designed to identify regions under divergent evolutionary pressures or parallel adaptation between conditions.
@@ -30,18 +34,18 @@ Use regional contrast analysis when:
 
 ## Configuration
 
-Regional contrast is configured in the `regional_contrast` section of `config.yml`:
+Regional contrast is switched on with `analysis.use_regional_contrast` and configured in the top-level `regional_contrast` section of `config.yml`:
 
 ```yaml
 analysis:
-  use_regional_contrast: true  # Enable/disable the entire module
+  use_regional_contrast: true  # Enable/disable the entire module (the only switch)
   
   data_type: longitudinal      # MUST be longitudinal
   
   groups_combinations:
-    - treatment: "high_fat"
+    - treatment: "highfat"
       control: "control"
-    - treatment: "high_fat"
+    - treatment: "highfat"
       control: "standard"
 
 regional_contrast:
@@ -51,7 +55,6 @@ regional_contrast:
   min_informative_sites: 5          # Min. sites per region (0 = no filter)
   min_informative_fraction: 0.0     # Min. fraction of region coverage (0.0 = no filter)
   use_fisher: true                  # Include Fisher combined p-values (exploratory)
-  use_regional_contrast: true       # Overall enable/disable flag
 ```
 
 ### Configuration Parameters Explained
@@ -64,7 +67,7 @@ regional_contrast:
 | `min_informative_sites` | `5` | Minimum variable sites per region. Regions with fewer are excluded. Set to `0` to disable. **Note:** A region with all `site_score == 0` (stasis) still has full informative sites. |
 | `min_informative_fraction` | `0.0` | Minimum coverage: `(sites_observed) / (region_length)`. Set to `0.0` to disable. |
 | `use_fisher` | `true` | Compute Fisher combined p-values from percentiles (secondary/exploratory). Set to `false` to skip. |
-| `use_regional_contrast` | `true` | Global enable/disable flag. Set to `false` to skip this analysis entirely. |
+| `analysis.use_regional_contrast` | `false` | Global enable/disable flag; it sits under `analysis`, not in the `regional_contrast` section. Off by default (experimental); set to `true` to run this analysis. |
 
 ## Workflow Overview
 
@@ -128,11 +131,12 @@ AlleleFlux fully supports analyzing **multiple treatment-control pairs simultane
 ### Example Configuration
 
 ```yaml
-groups_combinations:
-  - treatment: "high_fat"
-    control: "control"
-  - treatment: "high_fat"
-    control: "standard"
+analysis:
+  groups_combinations:
+    - treatment: "highfat"
+      control: "control"
+    - treatment: "highfat"
+      control: "standard"
 ```
 
 ### What Happens
@@ -140,8 +144,8 @@ groups_combinations:
 1. **Separate eligibility**: Each (treatment, control) pair gets its own eligibility table based on sample QC metrics
 2. **Independent analysis**: Regional contrast runs separately for each pair
 3. **Isolated outputs**: Results are written to separate directories:
-   - `regional_contrast/regional_contrast_{timepoints}-high_fat_control/`
-   - `regional_contrast/regional_contrast_{timepoints}-high_fat_standard/`
+   - `regional_contrast/regional_contrast_{timepoints}-highfat_control/`
+   - `regional_contrast/regional_contrast_{timepoints}-highfat_standard/`
 4. **Wildcard constraints**: Snakemake restricts `{treatment}` and `{control}` to valid values from your config, preventing cross-contamination
 
 ### Interpreting Multiple-Pair Results

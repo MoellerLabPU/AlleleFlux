@@ -8,8 +8,8 @@ sys.path.insert(0, os.path.abspath("../.."))
 project = "AlleleFlux"
 copyright = "2024-2026, Siddhartha Uppal, Andrew Moeller"
 author = "Siddhartha Uppal, Andrew Moeller"
-version = "0.1.4"
-release = "0.1.4"
+version = "0.2.0"
+release = "0.2.0"
 
 # Extensions
 extensions = [
@@ -20,7 +20,21 @@ extensions = [
     "sphinx_autodoc_typehints",
     "myst_parser",
     "sphinx_copybutton",
+    # Writes llms.txt (a short index of the pages) and llms-full.txt (every
+    # page in one text file) into the built site, for use with AI assistants.
+    "sphinx_llms_txt",
 ]
+
+# sphinx-llms-txt: the one-paragraph description placed at the top of llms.txt.
+# The pages it lists are the ones Sphinx builds, so exclude_patterns below
+# (the bundled example datasets) applies to both files as well.
+llms_txt_summary = (
+    "AlleleFlux is a Snakemake workflow and a set of command-line tools for "
+    "analysing allele-frequency changes in metagenome-assembled genomes "
+    "across samples, groups and timepoints: quality control, statistical "
+    "tests, parallelism and divergence scores, dN/dS, strain turnover and "
+    "gene-level de novo accumulation."
+)
 
 # Source suffix configuration for both RST and MyST Markdown
 source_suffix = {
@@ -30,9 +44,17 @@ source_suffix = {
 
 # Templates
 templates_path = ["_templates"]
-exclude_patterns = []
+# The bundled example datasets are data folders, not documentation pages: their
+# generated README files and pipeline outputs are not built into the site.
+exclude_patterns = ["examples/example_data_*"]
 
 # HTML output options
+# The address the built site is served from.  Read the Docs passes it to the
+# build as READTHEDOCS_CANONICAL_URL (for example ".../en/latest/"); a local
+# build has no such address and uses "/".  The page links in llms.txt are
+# built on it, so without it they would point at the site root and miss the
+# "/en/latest/" part.
+html_baseurl = os.environ.get("READTHEDOCS_CANONICAL_URL", "/")
 html_theme = "furo"
 html_static_path = ["_static"]
 html_title = "AlleleFlux Documentation"

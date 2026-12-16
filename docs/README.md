@@ -34,8 +34,14 @@ conda activate alleleflux-docs
 Or install dependencies directly:
 
 ```bash
-conda install -c conda-forge sphinx furo myst-parser sphinx-copybutton sphinx-autobuild
+# From the docs/ directory: the same list Read the Docs installs from
+pip install -r requirements.txt
 ```
+
+The build also writes two plain-text files into `build/html/` for use with AI
+assistants: `llms.txt` (a short index of the pages) and `llms-full.txt` (every
+page in one file). They come from the `sphinx-llms-txt` extension set in
+`source/conf.py`.
 
 ## Building Documentation
 
@@ -170,7 +176,5 @@ def example():
 ## Troubleshooting
 
 **VS Code preview shows raw directives**: This is expected. VS Code's Markdown preview doesn't understand MyST/Sphinx syntax. Build with Sphinx to see the actual output.
-
-**Build warnings about files not in toctree**: Legacy `*_old.md` files are intentionally excluded. These can be deleted if no longer needed.
 
 **Missing dependencies**: Ensure you've activated the `alleleflux-docs` environment or installed all packages from `environment.yml`.

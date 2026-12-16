@@ -1,0 +1,9 @@
+subjectID	replicate	mag_id	status	n_significant_sites	n_codon_events	num_genes	total_frac_ns	total_frac_s	potential_NS_sites	potential_S_sites	dN	dS	dN_dS_ratio	strain_background
+subj1	A	MAG_001	analysed	6	0									stable
+subj1	A	MAG_002	analysed	7	0									stable
+subj2	B	MAG_001	analysed	6	0									stable
+subj2	B	MAG_002	analysed	7	0									stable
+subj3	C	MAG_001	analysed	6	0									stable
+subj3	C	MAG_002	analysed	7	0									stable
+subj4	D	MAG_001	analysed	6	0									stable
+subj4	D	MAG_002	analysed	7	0									stable

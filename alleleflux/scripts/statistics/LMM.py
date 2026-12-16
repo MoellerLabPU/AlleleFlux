@@ -4,16 +4,29 @@ import logging
 import os
 import re
 import warnings
-from multiprocessing import Pool, cpu_count
+from multiprocessing import cpu_count
 from typing import Any, Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 import statsmodels.formula.api as smf
 from tqdm import tqdm
 
 from alleleflux.scripts.utilities.logging_config import setup_logging
-from alleleflux.scripts.utilities.utilities import load_and_filter_data
+from alleleflux.scripts.utilities.utilities import (
+    STATUS_OK,
+    STATUS_UNEXPLAINED,
+    combine_base_statuses,
+    explain_empty_two_sample,
+    input_has_column,
+    load_allele_freq_inputs,
+    load_and_filter_data,
+    p_value_or_rule,
+    relabel_groups_from_metadata,
+    stop_on_unexplained,
+)
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 # --- Constants ---
 logger = logging.getLogger(__name__)
@@ -85,14 +98,15 @@ def _ensure_categorical(df: pd.DataFrame, cols: List[str]) -> pd.DataFrame:
 # --- Data Loading and Preparation Functions ---
 
 
-def plan_csv_loading(dtype_map: Dict, input_time_format: str, df_path: str) -> Dict:
+def plan_csv_loading(dtype_map: Dict, input_time_format: str, df_path) -> Dict:
     """
-    Prepares a data type map for loading the input CSV efficiently.
+    Prepares a data type map for loading the input efficiently.
 
     Args:
         dtype_map: The base dictionary of data types.
         input_time_format: The format of time information ('column' or 'suffix').
-        df_path: Path to the input CSV file to inspect its header.
+        df_path: Path (or first path in a list) to the input file used to
+            inspect its header.
 
     Returns:
         The updated data type map.
@@ -101,12 +115,29 @@ def plan_csv_loading(dtype_map: Dict, input_time_format: str, df_path: str) -> D
         dtype_map["time"] = "category"
         dtype_map.update({nuc: "float32" for nuc in NUCLEOTIDES})
 
-    header = pd.read_csv(df_path, sep="\t", nrows=0).columns
     if input_time_format == "suffix":
+        # Inspect first file's header for suffixed frequency columns.
+        sample_path = df_path[0] if isinstance(df_path, (list, tuple)) else df_path
+        if str(sample_path).endswith(".parquet"):
+            header = pq.read_schema(sample_path).names
+        else:
+            header = pd.read_csv(sample_path, sep="\t", nrows=0).columns
         for col in header:
             if _FREQ_PATTERN.match(col):
                 dtype_map[col] = "float32"
     return dtype_map
+
+
+def _load_input_for_suffix_conversion(df_source) -> pd.DataFrame:
+    """Helper: load a path/list-of-paths into a DataFrame for wide-to-long conversion.
+
+    Delegates to load_allele_freq_inputs() which detects .parquet vs TSV by
+    extension — the single source of truth for allele frequency I/O.
+    """
+    if isinstance(df_source, (list, tuple, str)):
+        return load_allele_freq_inputs(df_source)
+    # Already a DataFrame — return a copy to avoid mutating the caller's frame.
+    return df_source.copy()
 
 
 def convert_suffix_to_long(df_source) -> pd.DataFrame:
@@ -139,9 +170,8 @@ def convert_suffix_to_long(df_source) -> pd.DataFrame:
         - Emits an info-level log message listing the discovered timepoint suffixes.
     """
 
-    # Input is a string
-    if isinstance(df_source, str):
-        df = pd.read_csv(df_source, sep="\t")
+    if isinstance(df_source, (str, list, tuple)):
+        df = _load_input_for_suffix_conversion(df_source)
     else:
         # Input is already a DataFrame
         df = df_source.copy()
@@ -216,111 +246,84 @@ def detect_frequency_columns(data_type: str) -> List[str]:
 
 
 # --- Core Modeling Functions ---
-def has_perfect_separation(
-    df: pd.DataFrame, response_col: str, predictor_col: str
-) -> bool:
-    """
-    Determine whether a predictor perfectly separates a binary or categorical outcome.
-
-    This function tests for "perfect separation" by grouping the response by the
-    predictor and checking two conditions:
-    - Within each predictor group, the response has zero variance (i.e., is constant).
-    - Across groups, there is at least one difference in group means (i.e., not all
-        groups have the same constant value).
-
-    Parameters:
-            df (pd.DataFrame): Input DataFrame containing the response and predictor columns.
-            response_col (str): Name of the numeric response column.
-            predictor_col (str): Name of the predictor column used to form groups
-                    (typically categorical or discrete).
-
-    Returns:
-            bool: True if the predictor perfectly determines the response according to the
-            criteria above; False otherwise.
-
-    Notes:
-            - Groups with a single observation will have undefined variance (NaN) under the
-                default ddof=1 and therefore will not satisfy the zero-variance condition.
-            - If there is only one predictor group, or all group means are identical, the
-                function returns False.
-    df: pd.DataFrame, response_col: str, predictor_col: str
-    """
-    group_stats = df.groupby(predictor_col, observed=True)[response_col].agg(
-        ["mean", "var"]
-    )
-    return (group_stats["var"] == 0).all() and (group_stats["mean"].nunique() > 1)
-
-
 def _fit_lmm_and_process_results(
     df: pd.DataFrame, response_col: str, predictor_col: str
 ) -> Dict[str, Any]:
     """
-    Fit a single Linear Mixed-Effects Model (LMM) and summarize key statistics.
+    Fit one linear mixed model and return its p-value, or the rule's p-value when
+    the fit comes back empty.
 
-    This routine fits a statsmodels MixedLM with the response as the dependent
-    variable and the predictor treated as a categorical fixed effect. The loading
-    pipeline ensures relevant columns (time/group/replicate) are cast to 'category'
-    ahead of model fitting, allowing use of the simpler formula
-    ``response_col ~ predictor_col`` without Patsy C(...). A random intercept is
-    included for the "replicate" grouping factor. It captures warnings, handles
-    common edge cases, and returns a compact summary suited for downstream reporting.
+    The model is ``response_col ~ predictor_col`` with a random intercept per
+    replicate (statsmodels MixedLM; the predictor is already categorical upstream).
+
+    The one p-value rule
+    --------------------
+    The fit ALWAYS runs first and a number it returns is always kept.  Only when
+    the fit returns no p-value (NaN) or numpy raises ``LinAlgError`` (singular
+    matrix) do the data decide, through ``explain_empty_two_sample`` on the response
+    values at the predictor's two levels:
+
+    =============================================  =========  =============  ============
+    Fit result                                     p_value    status         coef, t_value
+    =============================================  =========  =============  ============
+    a number                                       that one   ``ok``         from the fit
+    empty; nothing changed anywhere                1.0        ``flat``       NaN
+    empty; no spread inside either level and the   0.0        ``zero_spread``  NaN
+    two levels differ
+    empty; anything else                           NaN        ``unexplained``  NaN
+    =============================================  =========  =============  ============
+
+    "Nothing changed" and "no spread" use the shared tolerance of one millionth
+    (``ZERO_SPREAD_ATOL``).  An ``unexplained`` result makes the step stop after
+    all sites are done (see ``main``); it never reaches a written table.
+
+    Why the fit can come back empty: with no spread between replicates inside a
+    level, the model's variance estimates sit on the boundary (zero) and the
+    standard error of the predictor's effect is 0/0.  On the same data statsmodels
+    sometimes returns p = 0 and sometimes nothing, depending on the optimiser's
+    path; both now end as p = 0.
+
+    Worked example (4 replicates, each in both groups)
+    --------------------------------------------------
+    ========================  ========================  ==================  =======  =============
+    control values            treatment values          fit returns         p_value  status
+    ========================  ========================  ==================  =======  =============
+    0.10, 0.30, 0.20, 0.45    0.50, 0.20, 0.60, 0.40    0.21 (say)          0.21     ``ok``
+    0, 0, 0, 0                1, 1, 1, 1                0                   0.0      ``ok``
+    0, 0, 0, 0                1, 1, 1, 1                nothing             0.0      ``zero_spread``
+    0, 0, 0, 0                0, 0, 0, 0                nothing             1.0      ``flat``
+    0.10, 0.30, 0.20, 0.45    0.50, 0.20, 0.60, 0.40    nothing             NaN      ``unexplained``
+    ========================  ========================  ==================  =======  =============
 
     Parameters
     ----------
     df : pandas.DataFrame
-        Input data containing at least the columns specified by `response_col`,
-        `predictor_col`, and "replicate" (grouping factor).
+        Rows of one site.  Needs `response_col`, `predictor_col` (exactly two
+        levels) and "replicate".  Not mutated.
     response_col : str
-        Name of the dependent variable column in `df`.
+        Name of the dependent variable column.
     predictor_col : str
-        Name of the independent variable column in `df` (already categorical upstream).
+        Name of the two-level fixed-effect column ("group" or "time").
 
     Returns
     -------
     Dict[str, Any]
-        A dictionary with the following entries:
-        - p_value (float): P-value for the predictor's fixed effect. May be NaN if
-          unavailable or the model fails; set to 1.0 if the response is constant.
-        - coef (float): Estimated coefficient corresponding to the predictor effect;
-          NaN if unavailable.
-        - t_value (float): Test statistic for the coefficient (as provided by
-          statsmodels); NaN if unavailable.
-        - warnings (str): Concatenation of any warnings emitted during model fitting.
-        - n_warnings (int): Number of captured warnings.
-        - notes (str): Diagnostic notes describing special conditions (e.g., perfect
-          separation, singular matrix, constant response, NaN p-value).
-        - converged (bool): Whether the optimizer reported convergence.
-
-    Behavior
-    --------
-    - Uses a MixedLM with formula: response_col ~ predictor_col (predictor already categorical).
-    - Groups are taken from df["replicate"] to fit a random intercept per replicate.
-    - Handles cases where:
-      * The p-value is NaN due to perfect separation or other numerical issues.
-      * The response is constant (p-value forced to 1.0).
-      * Linear algebra errors occur (summarized in `notes`).
-    - Aggregates all emitted warnings into `warnings` and counts them in `n_warnings`.
-    - The `converged` flag reflects the statsmodels result's convergence status.
+        - p_value (float): see the table above.
+        - status (str): ``ok``, ``flat``, ``zero_spread`` or ``unexplained``.
+        - coef, t_value (float): from the fit when it returned a p-value, else NaN.
+        - warnings (str), n_warnings (int): warnings emitted while fitting.
+        - notes (str): empty for ``ok``; otherwise says what the rule did, or for
+          ``unexplained`` names the error or NaN and the response variance.
+        - converged (bool): the optimiser's own flag (False when the fit raised).
 
     Raises
     ------
     ValueError
-        If no parameter corresponding to `predictor_col` is found in the fitted model
-        (e.g., due to design matrix or coding issues).
-
-    Notes
-    -----
-    - Requires an external helper: has_perfect_separation(df, response_col, predictor_col).
-    - The predictor is categorical upstream (no Patsy C()).
-    - The function does not mutate `df`.
-
-    Examples
-    --------
-    >>> out = _fit_lmm_and_process_results(df, "y", "treatment")
-    >>> out["p_value"], out["coef"], out["converged"]
+        If the fitted model has no coefficient for `predictor_col`.
     """
     result_dict = {
         "p_value": np.nan,
+        "status": STATUS_UNEXPLAINED,
         "coef": np.nan,
         "t_value": np.nan,
         "warnings": "",
@@ -329,68 +332,70 @@ def _fit_lmm_and_process_results(
         "converged": False,
     }
 
+    # Filled by run_fit() so the coefficient, test statistic and convergence flag
+    # of a successful fit can be read back after p_value_or_rule returns.
+    fit_extras: Dict[str, Any] = {}
+
+    def run_fit() -> float:
+        """Fit the model and return the predictor's p-value (may be NaN)."""
+        formula = f"{response_col} ~ {predictor_col}"
+        model = smf.mixedlm(formula, df, groups=df["replicate"])
+        # The default is to try BFGS -> L-BFGS -> CG
+        # https://github.com/statsmodels/statsmodels/blob/d0608bb1a8fe1d9019e8e3d71a684c8b49788745/statsmodels/regression/mixed_linear_model.py#L2141-L2142
+        result = model.fit()
+        coef_name = next(
+            (name for name in result.params.index if predictor_col in name), None
+        )
+        if coef_name is None:
+            # Not a "cannot answer on these data" case: a coding problem.  Let it
+            # propagate (it is not in the test_errors tuple below).
+            raise ValueError(
+                f"Coefficient for '{predictor_col}' not found. Available: {result.params.index}"
+            )
+        fit_extras["coef"] = result.params.get(coef_name)
+        fit_extras["t_value"] = result.tvalues.get(coef_name)
+        fit_extras["converged"] = bool(getattr(result, "converged", False))
+        return result.pvalues.get(coef_name)
+
+    def explain_empty():
+        """What the data say about an empty fit: "flat", "zero_spread" or None."""
+        # Response values at each of the predictor's two levels, in order of
+        # first appearance.  Upstream guarantees exactly two levels.
+        level_values = [
+            values.to_numpy(dtype=float)
+            for _, values in df.groupby(predictor_col, observed=True, sort=False)[
+                response_col
+            ]
+        ]
+        if len(level_values) != 2:
+            return None
+        return explain_empty_two_sample(level_values[0], level_values[1])
+
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("default")
-        try:
-            # Predictor assumed already categorical upstream via _ensure_categorical.
-            formula = f"{response_col} ~ {predictor_col}"
-            model = smf.mixedlm(formula, df, groups=df["replicate"])
-            # The default is to try BFGS → L-BFGS → CG
-            # https://github.com/statsmodels/statsmodels/blob/d0608bb1a8fe1d9019e8e3d71a684c8b49788745/statsmodels/regression/mixed_linear_model.py#L2141-L2142
-            result = model.fit()
-            # Model fitted successfully, now process results
-            coef_name = next(
-                (name for name in result.params.index if predictor_col in name), None
-            )
-            if coef_name is None:
-                raise ValueError(
-                    f"Coefficient for '{predictor_col}' not found. Available: {result.params.index}"
-                )
-            p_value = result.pvalues.get(coef_name)
-            if pd.isna(p_value):
-                # Handle cases where fitting succeeds but p-value is NaN
-                if has_perfect_separation(df, response_col, predictor_col):
-                    result_dict["notes"] = (
-                        "Perfect separation detected post-fit, p-value is NaN; "
-                    )
-                elif df[response_col].nunique() == 1:
-                    result_dict["p_value"] = 1.0
-                    result_dict["notes"] = (
-                        "Constant values detected post-fit, p-value set to 1; "
-                    )
-                else:
-                    var = df[response_col].var()
-                    result_dict["notes"] = (
-                        f"model failed. NaN p-value returned (variance: {var:.2e}); "
-                    )
-            else:
-                # Valid result
-                result_dict["p_value"] = p_value
-                result_dict["coef"] = result.params.get(coef_name)
-                result_dict["t_value"] = result.tvalues.get(coef_name)
-            # Record convergence flag regardless of p-value status
-            result_dict["converged"] = bool(getattr(result, "converged", False))
-
-        except np.linalg.LinAlgError as e:
-            if has_perfect_separation(df, response_col, predictor_col):
-                result_dict["notes"] = (
-                    "Perfect separation detected post-fit, p-value is NaN; "
-                )
-            elif df[response_col].nunique() == 1:
-                result_dict["p_value"] = 1.0
-                result_dict["notes"] = (
-                    f"Singular matrix error (constant values), p-value set to 1; "
-                )
-            else:
-                result_dict["notes"] = (
-                    f"Model failed ({type(e).__name__}), p-value is NaN; "
-                )
+        p_value, status, note = p_value_or_rule(
+            run_fit, explain_empty, (np.linalg.LinAlgError,)
+        )
 
         # Capture any warnings that occurred during fitting
         warnings_list = [str(warn.message) for warn in w]
         if warnings_list:
             result_dict["warnings"] = "; ".join(warnings_list)
             result_dict["n_warnings"] = len(warnings_list)
+
+    result_dict["p_value"] = p_value
+    result_dict["status"] = status
+    result_dict["notes"] = note
+    # The optimiser's flag is reported whenever the fit finished, whatever its p-value.
+    result_dict["converged"] = fit_extras.get("converged", False)
+    if status == STATUS_OK:
+        # Coefficient and test statistic belong to a p-value the fit itself gave.
+        result_dict["coef"] = fit_extras["coef"]
+        result_dict["t_value"] = fit_extras["t_value"]
+    elif status == STATUS_UNEXPLAINED:
+        # Help whoever opens the site: say how much the response varied.
+        variance = df[response_col].var()
+        result_dict["notes"] += f"response variance: {variance:.2e}; "
 
     return result_dict
 
@@ -422,9 +427,17 @@ def run_lmm_for_position(args: Tuple) -> Dict[str, Any]:
         If the predictor has exactly two levels, returns a dictionary containing:
         - "contig", "gene_id", "position"
         - "n_rows_position": Number of rows in `sub_df`.
-        - "group_analyzed": Included only when `data_type == "across_time"` and there is
-          exactly one unique group in `sub_df["group"]`.
+        - "group_analyzed": always present, text.  The one group of the site when
+          `data_type == "across_time"` (more than one group raises); "" for a
+          between-group fit.
+        - "timepoint_analyzed": always present and "": no mixed model is about a
+          single timepoint.
         - "notes": Aggregated notes from all model fits (may be an empty string).
+        - "status_LMM": the site's label for the raw-value fits, combined over the
+          four bases by `combine_base_statuses` (``ok``, ``flat``, ``zero_spread``,
+          or the in-memory marker ``unexplained`` that makes `main` stop).
+        - "status_LMM_abs": the same for the absolute-value fits (only when
+          data_type is 'longitudinal').
         For each detected nucleotide (derived from each frequency column's prefix), the
         following keys are added for the raw response:
         - "{nucleotide}_coef_LMM": Estimated fixed-effect coefficient for the predictor.
@@ -441,10 +454,19 @@ def run_lmm_for_position(args: Tuple) -> Dict[str, Any]:
         - "{nucleotide}_n_warnings_abs"
         - "{nucleotide}_converged_LMM_abs"
 
-        If the predictor does not have exactly two levels, returns a dictionary with:
-        - "contig", "gene_id", "position"
-        - "num_pairs": Number of rows in `sub_df`.
-        - "notes": "Unexpected number of predictor levels; skipped."
+    Raises
+    ------
+    ValueError
+        If the predictor does not have exactly two levels at this site.
+        `prepare_tasks_for_lmm` only passes two-level sites, so this is a
+        programming error, not a property of the data.
+
+    Example
+    -------
+    One site, data_type "single", where the four bases' fits end as
+    (flat, zero_spread, flat, zero_spread): the row holds p-values (1, 0, 1, 0)
+    and ``status_LMM == "zero_spread"``, the label of the base that supplies the
+    site's smallest p-value.
 
     Notes
     -----
@@ -458,6 +480,11 @@ def run_lmm_for_position(args: Tuple) -> Dict[str, Any]:
         "contig": contig,
         "gene_id": gene_id,
         "position": position,
+        # Which group / timepoint the row is about (text, always present).  A
+        # between-group fit leaves both empty; an across-time fit names its
+        # one group just below.  No mixed model is about a single timepoint.
+        "group_analyzed": "",
+        "timepoint_analyzed": "",
         "n_rows_position": len(sub_df),
         "notes": "",
     }
@@ -466,25 +493,34 @@ def run_lmm_for_position(args: Tuple) -> Dict[str, Any]:
     # Determine baseline as the other level (expecting exactly two levels per pre-filter logic)
     levels = list(pd.unique(sub_df[predictor_col]))
     if len(levels) != 2:
-        # Defensive guard; upstream enforces two unique levels
-        return {
-            "contig": contig,
-            "gene_id": gene_id,
-            "position": position,
-            "num_pairs": len(sub_df),
-            "notes": "Unexpected number of predictor levels; skipped.",
-        }
-    if (
-        data_type == "across_time"
-        and "group" in sub_df.columns
-        and sub_df["group"].nunique() == 1
-    ):
-        position_result["group_analyzed"] = sub_df["group"].iloc[0]
+        # Upstream (prepare_tasks_for_lmm) only passes two-level sites.  Getting
+        # here is a programming error; a silent skip would leave a row without
+        # p-values in the table.
+        raise ValueError(
+            f"Expected exactly two levels of '{predictor_col}' at {contig} "
+            f"position {position}, found {len(levels)}: {levels}"
+        )
+    if data_type == "across_time":
+        # An across-time fit compares two timepoints inside ONE group.  `main`
+        # keeps only the rows of the group asked for, so anything else here
+        # means the input was not filtered: stop instead of naming a group
+        # the fit is not really about.
+        groups_here = [str(g) for g in pd.unique(sub_df["group"])]
+        if len(groups_here) != 1:
+            raise ValueError(
+                f"An across-time fit is about one group, but {contig} position "
+                f"{position} has rows of {len(groups_here)}: {groups_here}"
+            )
+        position_result["group_analyzed"] = groups_here[0]
 
     freq_cols = detect_frequency_columns(data_type)
     sub_df_copy = (
         sub_df.copy()
     )  # Create one copy to use for all models in this position
+
+    # One label per base, per kind of fit; combined into the site's label below.
+    raw_statuses = []
+    abs_statuses = []
 
     for freq_col in freq_cols:
         nucleotide = freq_col.split("_")[0]
@@ -502,6 +538,7 @@ def run_lmm_for_position(args: Tuple) -> Dict[str, Any]:
         position_result[f"{nucleotide}_warnings"] = raw_model_results["warnings"]
         position_result[f"{nucleotide}_n_warnings"] = raw_model_results["n_warnings"]
         position_result[f"{nucleotide}_converged_LMM"] = raw_model_results["converged"]
+        raw_statuses.append(raw_model_results["status"])
         if raw_model_results["notes"]:
             position_result["notes"] += f"{nucleotide}: " + raw_model_results["notes"]
 
@@ -530,10 +567,17 @@ def run_lmm_for_position(args: Tuple) -> Dict[str, Any]:
             position_result[f"{nucleotide}_converged_LMM_abs"] = abs_model_results[
                 "converged"
             ]
+            abs_statuses.append(abs_model_results["status"])
             if abs_model_results["notes"]:
                 position_result["notes"] += (
                     f"{nucleotide} (abs): " + abs_model_results["notes"]
                 )
+
+    # The site's p-value downstream is the smallest of its bases' p-values, so the
+    # site's label is the label of the base that supplies that minimum.
+    position_result["status_LMM"] = combine_base_statuses(raw_statuses)
+    if data_type == "longitudinal":
+        position_result["status_LMM_abs"] = combine_base_statuses(abs_statuses)
 
     return position_result
 
@@ -645,8 +689,24 @@ def main():
     parser.add_argument(
         "--input_df",
         required=True,
-        help="Path to input allele frequency dataframe (single, across_time) or mean changes dataframe (longitudnal).",
+        nargs="+",
+        help=(
+            "Path(s) to input allele frequency dataframe (single, across_time) or "
+            "mean changes dataframe (longitudinal). Accepts multiple paths; if multiple "
+            "are given they are concatenated. Files ending in .parquet are read with "
+            "pd.read_parquet, otherwise as TSV."
+        ),
         type=str,
+    )
+    parser.add_argument(
+        "--groups",
+        nargs="+",
+        type=str,
+        default=None,
+        help=(
+            "Optional list of group names to keep. When the input cache contains samples "
+            "from groups not in the current analysis, restrict to these groups before testing."
+        ),
     )
     parser.add_argument(
         "--preprocessed_df",
@@ -673,6 +733,17 @@ def main():
         type=str,
         choices=["column", "suffix"],
         default="column",
+    )
+    parser.add_argument(
+        "--permuted_metadata",
+        type=str,
+        default=None,
+        help=(
+            "Optional path to a permuted metadata TSV (null/control run).  When "
+            "given, group labels are re-derived from this sheet (joined on "
+            "sample_id) right after the cache is loaded, before any group "
+            "filtering or modeling.  Omit for a normal run."
+        ),
     )
     parser.add_argument(
         "--min_sample_num",
@@ -707,6 +778,13 @@ def main():
         "group": "category",
         "replicate": "category",
     }
+    # Permuted run: ensure the per-sample join key is read so the cache can be
+    # relabeled (the usecols-based loaders below would otherwise drop it).  Only
+    # force it when the input actually carries sample_id: the across_time wide
+    # input (allele_analysis output) has none and is already relabeled upstream,
+    # so demanding the column would break the usecols-based parquet read.
+    if args.permuted_metadata and input_has_column(args.input_df, "sample_id"):
+        dtype_map["sample_id"] = str
 
     # Conditional data loading strategy.
     if args.preprocessed_df and args.data_type == "across_time":
@@ -734,19 +812,30 @@ def main():
         logger.info(
             f"No preprocessed dataframe provided. Loading input_df directly from {args.input_df}"
         )
-        # Standard loading path: load the entire dataframe from a single file.
+        # Standard loading path: load the entire dataframe from one or more files.
         df_path = args.input_df
         if args.input_time_format == "suffix":
             logger.info(
                 "Converting frequency columns with timepoint suffixes to long format."
             )
-            df = convert_suffix_to_long(pd.read_csv(df_path, sep="\t"))
+            df = convert_suffix_to_long(df_path)
         else:
             dtype_map = plan_csv_loading(dtype_map, args.input_time_format, df_path)
-            df = pd.read_csv(df_path, sep="\t", dtype=dtype_map, memory_map=True)
+            df = load_allele_freq_inputs(df_path, dtype=dtype_map)
 
     # Ensure expected categorical columns regardless of loading path
     df = _ensure_categorical(df, ["group", "replicate", "time"])
+
+    # Permuted run: re-derive group labels from the permuted sheet before any
+    # group filtering/modeling.  No-op (helper warns) when sample_id is absent —
+    # e.g. an already-relabeled Stage-2 suffix input.
+    if args.permuted_metadata:
+        df = relabel_groups_from_metadata(df, args.permuted_metadata)
+        if "sample_id" in df.columns:
+            df = df.drop(columns=["sample_id"])
+
+    if args.groups:
+        df = df[df["group"].isin(args.groups)].copy()
 
     logger.info(f"Loaded {df.shape[0]:,} rows.")
 
@@ -776,7 +865,9 @@ def main():
 
     # --- Parallel Processing ---
     results = []
-    with Pool(processes=args.cpus) as pool:
+    # WorkerPool, not multiprocessing.Pool: a worker killed from outside stops the
+    # step with an error instead of leaving it waiting for ever (see worker_pool.py).
+    with WorkerPool(processes=args.cpus) as pool:
         for res in tqdm(
             pool.imap_unordered(run_lmm_for_position, tasks),
             total=len(tasks),
@@ -785,12 +876,13 @@ def main():
             results.append(res)
     results_df = pd.DataFrame(results)
 
+    # --- Stop if any fit came back empty without an explanation ---
+    # Every tested site must leave with a p-value for every base: the fit's own
+    # number, or the rule's 1 ("flat") / 0 ("zero_spread").  Anything else is listed
+    # and the step stops here, after all sites, before a table is written.
+    stop_on_unexplained(results_df, ["contig", "gene_id", "position"], "mixed model")
+
     # --- Save Results ---
-    p_value_cols = [c for c in results_df.columns if "p_value_LMM" in c]
-    results_df.dropna(subset=p_value_cols, how="all", inplace=True)
-    logger.info(
-        f"Removed {len(results) - len(results_df):,} rows with all NaN p-values."
-    )
 
     output_file_name = f"{args.mag_id}_lmm.tsv.gz"
     if args.data_type == "across_time":
