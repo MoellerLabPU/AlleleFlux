@@ -186,7 +186,7 @@ def main():
     parser.add_argument(
         "--tp1-name",
         required=True,
-        help="Name identifier for timepoint 1 (not required when using --combined-file)",
+        help="Name identifier for timepoint 1",
     )
     parser.add_argument(
         "--tp2-file",

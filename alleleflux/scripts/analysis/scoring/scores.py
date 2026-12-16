@@ -132,7 +132,7 @@ def main():
     parser.add_argument(
         "--mag_mapping_file",
         help="Path to tab-separated file mapping contig names to MAG IDs. "
-        "Must have columns 'contig_name' and 'mag_id'.",
+        "Must have columns 'contig_id' and 'mag_id'.",
         type=str,
         required=True,
         metavar="filepath",
@@ -148,7 +148,7 @@ def main():
 
     parser.add_argument(
         "--out_fPath",
-        help="Path to output file. Default is `significant_score_<group_by_column>.tsv`.",
+        help="Path to output file. Default is `significant_taxa_<group_by_column>.tsv`.",
         type=str,
         metavar="filepath",
     )

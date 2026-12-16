@@ -669,7 +669,7 @@ def main():
     parser.add_argument(
         "--mag_mapping_file",
         help="Path to tab-separated file mapping contig names to MAG IDs. "
-        "Must have columns 'contig_name' and 'mag_id'.",
+        "Must have columns 'contig_id' and 'mag_id'.",
         type=str,
         required=True,
         metavar="filepath",

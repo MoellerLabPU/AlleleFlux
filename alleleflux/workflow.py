@@ -151,7 +151,9 @@ def validate_config(config_path: Path) -> dict:
     """
     if not config_path.exists():
         logger.error(f"Configuration file not found: {config_path}")
-        logger.error("Generate one with 'alleleflux init' or provide a valid path.")
+        logger.error(
+            "Generate one with 'alleleflux init-config' or provide a valid path."
+        )
         sys.exit(1)
 
     try:

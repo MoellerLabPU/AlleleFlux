@@ -14,7 +14,7 @@ right after a run:
     1. "In each test and group, which MAGs have how many sites with q < 0.05?"
     2. "What gene is each of those significant sites in?"
 
-It is **generic**: it does not hard-code Drido (or any) timepoint / group / test names.
+It is **generic**: it does not hard-code any timepoint / group / test names.
 It discovers everything from the directory layout and the file columns.
 
 --------------------------------------------------------------------------------
@@ -50,7 +50,7 @@ They say which group, or which timepoint, a row's test was run on::
 A table without one of the two columns stops the roll-up (see ``DataIntegrityError``).
 
 --------------------------------------------------------------------------------
-Outputs (three TSVs in --outdir)
+Outputs (four TSVs in --outdir)
 --------------------------------------------------------------------------------
 1. ``<prefix>_mag_counts_long.tsv``  -- one row per (comparison, test, group, timepoint, MAG):
 
@@ -70,6 +70,11 @@ Outputs (three TSVs in --outdir)
 
        comparison      period   group_pair  test_type            group_analyzed  timepoint_analyzed  mag_id     contig             position  gene_id                q_value
        5mo_22mo-40_AL  5mo_22mo  40_AL       single_sample_tTest  1D                                  MRGM_1020  MRGM_1020_contig_1  44746     MRGM_1020_contig_1_42  0.0031
+
+4. ``<prefix>_mag_cell_stats_long.tsv`` -- one row per (comparison, test, group, timepoint, MAG)
+   with how many sites were tested and how many were significant, by p-value and by
+   q-value (``n_total_sites``, ``pct_sig_p``, ``pct_sig_q`` ...): the figures behind a
+   heatmap cell (columns: ``CELL_STATS_COLS``).
 
 --------------------------------------------------------------------------------
 Usage
@@ -804,7 +809,7 @@ def main():
         "--outdir",
         type=Path,
         required=True,
-        help="Directory to write the three output TSVs (created if absent).",
+        help="Directory to write the four output TSVs (created if absent).",
     )
     parser.add_argument(
         "--q-threshold",
@@ -841,7 +846,7 @@ def main():
         "--prefix",
         type=str,
         default="significant_sites",
-        help="Filename prefix for the three output tables.",
+        help="Filename prefix for the four output tables.",
     )
     args = parser.parse_args()
 

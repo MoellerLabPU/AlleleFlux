@@ -38,14 +38,28 @@ BANNER = r"""
 
 
 def print_banner():
-    """Print the AlleleFlux banner with colors."""
+    """Print the AlleleFlux banner with colors, on the error stream.
+
+    The banner is a message for the person at the terminal, not output of the
+    command, so it goes to stderr (``err=True``).  That keeps stdout clean for
+    commands whose output is meant to be saved:
+
+        alleleflux init-config --template > config.yml
+
+        stream    holds
+        stdout    the template only (what lands in config.yml)
+        stderr    the banner (still shown on the terminal)
+
+    Printed to stdout, the banner ended up at the top of the saved file and
+    made it invalid YAML.
+    """
     # Print banner in cyan
-    click.echo(click.style(BANNER, fg="cyan", bold=True))
+    click.echo(click.style(BANNER, fg="cyan", bold=True), err=True)
     # Print version line
     version_line = f"  Version {__version__}  |  Evolution Detection in Metagenomes"
-    click.echo(click.style(version_line, fg="bright_blue"))
-    click.echo(click.style("─" * 60, fg="cyan"))
-    click.echo()
+    click.echo(click.style(version_line, fg="bright_blue"), err=True)
+    click.echo(click.style("─" * 60, fg="cyan"), err=True)
+    click.echo(err=True)
 
 
 class BannerGroup(click.Group):
@@ -366,7 +380,7 @@ def cli(ctx):
 
     \b
     Quick Start:
-        1. Initialize a config file: alleleflux init
+        1. Initialize a config file: alleleflux init-config
         2. Edit the config file with your paths
         3. Run the workflow: alleleflux run --config config.yml
 
@@ -582,12 +596,43 @@ def show_info():
 ALLELEFLUX_TOOLS = {
     "Analysis": [
         ("alleleflux-profile", "Profile MAGs from BAM files"),
+        (
+            "alleleflux-cache-allele-freq",
+            "Build the per-timepoint allele-frequency cache",
+        ),
         ("alleleflux-allele-freq", "Calculate allele frequencies"),
         ("alleleflux-scores", "Calculate significance scores"),
         ("alleleflux-taxa-scores", "Aggregate scores by taxonomic level"),
         ("alleleflux-gene-scores", "Calculate gene-level scores"),
-        ("alleleflux-outliers", "Detect outlier genes"),
         ("alleleflux-cmh-scores", "Calculate CMH test scores"),
+        ("alleleflux-pairwise-ani", "Pairwise conANI/popANI between samples of a MAG"),
+        ("alleleflux-strain-turnover", "Strain-background calls from pairwise ANI"),
+        (
+            "alleleflux-replacement-classification",
+            "Roll strain calls up per MAG, group and transition",
+        ),
+        (
+            "alleleflux-baseline-presence",
+            "Was each significant allele already present at baseline?",
+        ),
+        (
+            "alleleflux-rising-origin",
+            "Standing variation or de novo, for rising alleles",
+        ),
+        ("alleleflux-gene-de-novo", "Gene-level de novo accumulation tests"),
+    ],
+    # Not validated, off by default in the workflow (config: use_regional_contrast,
+    # use_outlier_detection).
+    "Experimental": [
+        ("alleleflux-outliers", "Detect outlier genes (experimental)"),
+        (
+            "alleleflux-regional-contrast",
+            "Gene / window contrast between groups (experimental)",
+        ),
+        (
+            "alleleflux-regional-contrast-summary",
+            "Combine regional contrast results (experimental)",
+        ),
     ],
     "Preprocessing": [
         ("alleleflux-metadata", "Generate MAG metadata files"),
@@ -596,12 +641,20 @@ ALLELEFLUX_TOOLS = {
         ("alleleflux-preprocess-between-groups", "Preprocess for between-group tests"),
         ("alleleflux-preprocess-within-group", "Preprocess for within-group tests"),
         ("alleleflux-preprocessing-eligibility", "Preprocessing eligibility check"),
+        (
+            "alleleflux-permute-metadata",
+            "Shuffle group labels for a null (control) run",
+        ),
     ],
     "Summary": [
         ("alleleflux-p-value-summary", "Summarize p-values across tests"),
         (
             "alleleflux-significant-sites-summary",
             "Roll up significant sites per MAG for heatmaps",
+        ),
+        (
+            "alleleflux-site-filter-summary",
+            "Combine a run's site-depth-filter summaries",
         ),
     ],
     "Statistics": [
@@ -613,6 +666,7 @@ ALLELEFLUX_TOOLS = {
     ],
     "Evolution": [
         ("alleleflux-dnds-from-timepoints", "Calculate dN/dS from timepoints"),
+        ("alleleflux-dnds-rollup", "Gather dN/dS results into summary tables"),
     ],
     "Accessory": [
         ("alleleflux-create-mag-mapping", "Create MAG-to-contig mapping file"),
@@ -620,12 +674,15 @@ ALLELEFLUX_TOOLS = {
         ("alleleflux-coverage-allele-stats", "Calculate coverage and allele stats"),
         ("alleleflux-list-mags", "List MAGs in a directory"),
         ("alleleflux-positions-qc", "QC for genomic positions"),
+        ("alleleflux-copy-profiles", "Copy profile files for selected samples"),
     ],
     "Visualization": [
         ("alleleflux-prepare-metadata", "Prepare metadata for visualization"),
         ("alleleflux-terminal-nucleotide", "Terminal nucleotide analysis"),
         ("alleleflux-track-alleles", "Track allele frequencies"),
         ("alleleflux-plot-trajectories", "Plot allele trajectories"),
+        ("alleleflux-plot-scores", "Score heatmaps and boxplots for one comparison"),
+        ("alleleflux-run-report", "One HTML report for a finished run"),
     ],
 }
 
@@ -732,7 +789,8 @@ def init_config(use_template, output):
             "Path to your reference FASTA file:", validate_file=True, required=True
         )
         metadata_path = prompt_text(
-            "Path to metadata file (must include 'file_path' column with BAM paths):",
+            "Path to metadata file (tab-separated; columns sample_id, subjectID, group, "
+            "bam_path, plus time for longitudinal data):",
             validate_file=True,
             required=True,
         )

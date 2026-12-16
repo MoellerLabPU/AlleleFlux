@@ -235,7 +235,8 @@ def run_one_sample_tests(args, group, min_sample_num):
 def main():
     setup_logging()
     parser = argparse.ArgumentParser(
-        description="Run two sample unpaired test for a MAG across different samples.",
+        description="Run the single-sample tests (one-sample t-test and Wilcoxon signed-rank) "
+        "for a MAG, within each group.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(

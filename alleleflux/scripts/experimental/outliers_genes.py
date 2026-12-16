@@ -218,7 +218,7 @@ def main():
     parser.add_argument(
         "--out_fPath",
         required=True,
-        help="Directory to write output files.",
+        help="Path of the output table to write.",
         type=str,
     )
 
