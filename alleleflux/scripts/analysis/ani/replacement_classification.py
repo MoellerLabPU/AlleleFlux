@@ -516,7 +516,7 @@ def classify_mags(
     ``metric == "dominant_strain_change"``.  Consumers filter on ``metric``;
     there is deliberately no way to compute only one.
 
-    Real output for MRGM_0841, group 2D, 5mo_10mo (12 called, 12 undetermined)::
+    Example output for one genome, group and transition (12 called, 12 undetermined)::
 
         metric                  n_mice_changed  majority_mice_changed  strain_status
         strain_replacement      12              True                   replaced

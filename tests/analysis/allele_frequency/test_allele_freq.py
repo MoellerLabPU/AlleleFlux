@@ -2,7 +2,7 @@
 """Unit tests for allele_freq.py Stage-2 memory optimizations.
 
 Covers two exact (output-preserving) memory optimizations added to handle the
-heaviest DRIDO MAGs (e.g. MRGM_0841 at 5mo_16mo, ~1.36B rows) that OOM-killed
+heaviest MAGs of a large cohort (one of them ~1.36B rows) that OOM-killed
 the allele_analysis rule even at ~1 TB:
 
 1. ``calculate_allele_frequency_changes`` pre-filters both timepoint frames to

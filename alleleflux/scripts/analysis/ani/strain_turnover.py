@@ -20,8 +20,8 @@ minimum fraction of the genome both samples must cover at ``min_cov`` before
 either verdict is trusted -- below it, or when nothing was compared at all,
 both flags stay blank and ``background`` reads "undetermined".
 
-Worked mouse (MRGM_0841, mouse DO-1D-3034, samples DO_1D_3034_023w -> _044w,
-transition 5mo -> 10mo, real values):
+Worked example (one genome in one mouse, sampled at two timepoints five
+months apart):
     compared 3,325,951 bases = 78 % of the genome  -> determined
     conANI 0.999799  <  0.999?   no  -> dominant_strain_change = False
     popANI 0.999833  <  0.99999? yes -> strain_replacement      = True

@@ -31,10 +31,10 @@ latency-wait: 60                   # cluster-generic needed 300; this plugin nee
 
 # --- Scheduler choice (greedy, NOT default ilp) ---------------------------
 # The default ILP scheduler (`cbc` solver) hangs at 100% CPU on large DAGs
-# (~30k jobs in the Drido run): the documented "fall back to greedy after
+# (~30k jobs in one large run): the documented "fall back to greedy after
 # 10 s" mechanism does NOT reliably trigger, so the driver process just
 # spins forever and stops submitting jobs. We hit this on 2026-05-28 at
-# job 21% on driver 8837493 — 2+ hours of silent CPU burn, zero new sbatch
+# job 21% of one run — 2+ hours of silent CPU burn, zero new sbatch
 # calls, zero jobs in queue, no log activity. Switching to greedy makes
 # scheduling O(n) and matches the recommendation in:
 #   https://github.com/snakemake/snakemake/issues/759
@@ -51,7 +51,7 @@ use-conda: True
 # grouping didn't speed the run up (longer buses also backfill into fewer gaps).
 # Re-enable for a future, less-contended run: uncomment below AND restore cores:8.
 # Sizing: bus mem = (cores ÷ rule threads) × per-job mem; size N so each bus runs
-# ~62–90 min (Della <62 min → test QOS, cap 2/user).
+# ~62–90 min (some clusters route jobs of about an hour or less to a small test queue).
 # groups:
 #   single_sample: stat
 #   two_sample_unpaired: stat
@@ -95,7 +95,7 @@ slurm-delete-logfiles-older-than: -1    # days (default 10, if set to <=0, no ol
 # own account picked up automatically.
 #
 # slurm_partition is omitted so SLURM falls back to the cluster's default
-# (Della: `cpu`, marked with `*` in `sinfo`).
+# (the partition marked with `*` in `sinfo`).
 #
 # Override mechanisms in order of precedence:
 #   1. CLI per-run:   --set-resources <rule>:slurm_partition=gpu

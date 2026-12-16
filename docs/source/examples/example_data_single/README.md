@@ -13,7 +13,7 @@ them.
 ## Option A — pre-generated profiles (fastest; carries the planted facts)
 
 ```bash
-cd /home/su2806/AlleleFlux-dev/docs/source/examples/example_data_single
+# from inside this directory
 alleleflux run --config config_generated_single.yml
 ```
 
@@ -24,9 +24,9 @@ exercises profiling but carries NONE of the planted facts.
 
 ```bash
 # 1. Generate BAMs from the reference (one-time)
-bash generate_bams.sh --data-dir /home/su2806/AlleleFlux-dev/docs/source/examples/example_data_single
+#    (the script sits one folder up; run this from inside this directory)
+bash ../generate_bams.sh --data-dir .
 
-# 2. Run the pipeline (includes profiling step)
-cd /home/su2806/AlleleFlux-dev/docs/source/examples/example_data_single
+# 2. Run the pipeline (includes profiling step), still from inside this directory
 alleleflux run --config config_with_bams_single.yml
 ```

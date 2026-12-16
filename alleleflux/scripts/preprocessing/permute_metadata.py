@@ -42,7 +42,7 @@ The four designs, one operation
 ====================  =======================  =========================================
 design                structure                command
 ====================  =======================  =========================================
-DRIDO                 independent mice         ``--unit subjectID --groups 1D AL``
+multi-group cohort    independent subjects     ``--unit subjectID --groups A B``
 antibiotic            cages, no block          ``--unit replicate``   (cage *is* replicate)
 diet study            cage-pairs in blocks     ``--unit cage --block replicate``
 soil                  sample-pairs in plots    ``--unit subjectID --block replicate``
@@ -74,7 +74,7 @@ Per-comparison-pair null (``--groups``)
 ---------------------------------------
 ``--groups G1 G2`` restricts the swap to the subjects in ``{G1, G2}``, leaving
 every other group untouched — the clean per-comparison null for multi-group
-studies (DRIDO: call once per ``groups_combinations`` pair).  Without
+studies (call once per ``groups_combinations`` pair).  Without
 ``--groups`` the whole sheet is permuted (and a global swap then requires the
 sheet to have exactly two groups).
 
@@ -86,9 +86,9 @@ that single null to be — the default (half the pairs) is a solid starting poin
 
 Examples
 --------
-    # DRIDO, one comparison pair, half the pairs swapped (default)
+    # multi-group cohort, one comparison pair, half the pairs swapped (default)
     alleleflux-permute-metadata --input md.tsv --output perm.tsv \\
-        --unit subjectID --groups 1D AL --seed 7
+        --unit subjectID --groups A B --seed 7
 
     # antibiotic (cage IS the 'replicate' column): swap 5 cage pairs
     alleleflux-permute-metadata --input md.tsv --output perm.tsv \\
@@ -128,7 +128,7 @@ def permute_group_labels(
 
     * ``block_col is None`` → **global** swap: ``swaps`` cross-group unit-pairs
       are formed (one unit from each group) and exchanged.  Needs exactly two
-      groups in scope (independent designs: DRIDO subjects, antibiotic cages).
+      groups in scope (independent designs: unrelated subjects, antibiotic cages).
     * ``block_col`` given → **within-block** swap: each block is a matched pair
       (two single-group units, one per group); ``swaps`` randomly chosen blocks
       are flipped (matched-pair designs: diet cages per replicate, soil samples
@@ -294,19 +294,23 @@ def permute_metadata(
     into the original rows BY INDEX so ``sample_id`` row order is preserved
     (downstream relabeling joins on ``sample_id``).
 
-    Example — DRIDO has 5 groups; build the null for "1D vs AL" by permuting only
-    those subjects::
+    Example — the sheet has 5 groups (A to E); build the null for "A vs B" by
+    permuting only those subjects::
 
-        permute_metadata(df, unit="subjectID", seed=7, groups=["1D", "AL"])
-        # 2D/20/40 rows come back unchanged; 1D/AL labels swapped among the
-        # 1D∪AL subjects (counts of 1D and AL preserved).
+        permute_metadata(df, unit="subjectID", seed=7, groups=["A", "B"])
+        # C/D/E rows come back unchanged; A/B labels swapped among the
+        # A∪B subjects (counts of A and B preserved).
 
     Parameters mirror :func:`permute_group_labels`, plus ``groups`` (an optional
     2-element list restricting the permutation to that pair).
     """
     if not groups:
         return permute_group_labels(
-            df, unit_col=unit, block_col=block, seed=seed, swaps=swaps,
+            df,
+            unit_col=unit,
+            block_col=block,
+            seed=seed,
+            swaps=swaps,
         )
 
     if GROUP_COL not in df.columns:
@@ -323,7 +327,11 @@ def permute_metadata(
     )
 
     permuted_subset = permute_group_labels(
-        df[mask].copy(), unit_col=unit, block_col=block, seed=seed, swaps=swaps,
+        df[mask].copy(),
+        unit_col=unit,
+        block_col=block,
+        seed=seed,
+        swaps=swaps,
     )
     result = df.copy()
     result.loc[mask, GROUP_COL] = permuted_subset[GROUP_COL]

@@ -370,8 +370,6 @@ class TestDataset:
         )
         assert files_a == files_b
         for rel in files_a:
-            if rel.name == "README.md":  # carries the absolute output path
-                continue
             a = (tmp_path / "a" / rel).read_bytes()
             b = (tmp_path / "b" / rel).read_bytes()
             if rel.suffix == ".gz":

@@ -9,7 +9,7 @@ Two-stage flow:
    and computes the per-combination diff/aggregate outputs from the two (or one,
    for single data) cache files.
 
-Cache job reduction (DRIDO example):
+Cache job reduction (example with 8 timepoints and 6 group pairs):
   Before 2B: 8 unique timepoints × 6 gr_combos = 48 cache-write jobs
   After  2B: 8 unique timepoints × 1            =  8 cache-write jobs
 """

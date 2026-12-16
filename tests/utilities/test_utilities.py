@@ -110,7 +110,7 @@ class TestRelabelGroups(unittest.TestCase):
         self.assertIn("s3", str(ctx.exception))
 
     def test_numeric_groups_coerced_to_str(self):
-        # DRIDO-style numeric group names must relabel as strings, not ints.
+        # Numeric-looking group names must relabel as strings, not ints.
         df = pd.DataFrame(
             {"sample_id": ["s1", "s2"], "group": ["20", "40"], "v": [1.0, 2.0]}
         )

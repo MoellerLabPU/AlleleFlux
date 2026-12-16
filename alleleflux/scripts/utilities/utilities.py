@@ -880,7 +880,7 @@ def relabel_groups_from_metadata(df, permuted_metadata, key="sample_id"):
     is a no-op) and preserves categorical dtype on ``group``.
 
     The join key and the replacement group values are cast to ``str`` on both
-    sides to dodge the numeric-group coercion trap (e.g. DRIDO groups ``20`` /
+    sides to dodge the numeric-group coercion trap (e.g. groups named ``20`` /
     ``40`` sniffing as int64 on TSV read) that would otherwise silently fail to
     match the string group names used everywhere downstream.
 

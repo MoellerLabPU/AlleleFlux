@@ -9,12 +9,12 @@ raw profile TSV files, this script reads the Parquet cache files that Stage 1
 already wrote and computes the combination-specific diff outputs.
 
     alleleflux-allele-freq
-        --magID       MRGM_1079
-        --cache_files allele_freq_cache/MRGM_1079_5mo_allele_frequency.parquet \\
-                      allele_freq_cache/MRGM_1079_10mo_allele_frequency.parquet
+        --magID       MAG_001
+        --cache_files allele_freq_cache/pre/MAG_001_pre_allele_frequency.parquet \\
+                      allele_freq_cache/post/MAG_001_post_allele_frequency.parquet
         --data_type   longitudinal
-        --groups      1D AL          # optional: filter cache to these groups only
-        --output_dir  allele_analysis/allele_analysis_5mo_10mo-1D_AL
+        --groups      treatment control        # optional: filter cache to these groups only
+        --output_dir  allele_analysis/allele_analysis_pre_post-treatment_control
 
 What changed from the original ``allele_freq.py``
 --------------------------------------------------
@@ -29,7 +29,7 @@ What changed from the original ``allele_freq.py``
   files directly.
 - **Optional group filter**: ``--groups`` restricts the cache to the groups
   in this combination when the same cache file is shared across multiple
-  group combinations (e.g. ``1D`` and ``AL`` caches share a timepoint).
+  group combinations (e.g. ``treatment`` and ``control`` caches share a timepoint).
 
 Outputs produced
 ----------------
@@ -135,7 +135,7 @@ def _arrow_string_types_mapper(pa_type):
     buffer plus an offsets array — ~24 B/row for typical contig/gene_id
     names — and skips creating ~1.8 billion Python objects during the
     parquet→pandas conversion (which was a major contributor to the OOM
-    kills observed on the heaviest DRIDO MAGs).
+    kills observed on the heaviest MAGs of a large cohort).
     """
     if pa.types.is_string(pa_type) or pa.types.is_large_string(pa_type):
         return pd.ArrowDtype(pa_type)
@@ -334,7 +334,7 @@ def calculate_allele_frequency_changes(allele_df, output_dir, mag_id, save_archi
     the first cache file supplied to ``load_cache_files`` becomes
     ``timepoint_1`` (reference), the second becomes ``timepoint_2`` (later).
     Snakemake passes cache files in tp1/tp2 order, so this matches the
-    combination label (e.g. ``5mo_10mo``).
+    combination label (e.g. ``pre_post``).
 
     Column naming convention for diffs (defined by ``NUCLEOTIDES``):
         ``{nuc}_diff = {nuc}_{timepoint_2} - {nuc}_{timepoint_1}``
@@ -401,7 +401,7 @@ def calculate_allele_frequency_changes(allele_df, output_dir, mag_id, save_archi
     # below is an inner join keyed on subjectID, so a subject sampled at only
     # one timepoint contributes zero output rows — dropping it here is exact
     # (identical result) and removes it from the hash-join input.  On
-    # cross-sectional cohorts (e.g. DRIDO aging, where ~half the mice are
+    # cross-sectional cohorts (e.g. an aging cohort where ~half the subjects are
     # sampled at only one age) this roughly halves the merge input, which is
     # what pushes the heaviest MAGs past available RAM.
     shared = subjects_tp1 & subjects_tp2

@@ -1597,7 +1597,7 @@ group_str_regex = "(_({}))?".format("|".join(group_values))
 # This loop splits each label into its constituent timepoints ("5mo", "10mo") and
 # collects them in first-appearance order using _seen_tps as a visited set.
 #
-# Example (drido config, 15 tp_combos):
+# Example (a config with 15 tp_combos):
 #   "5mo_10mo" → adds "5mo", "10mo"
 #   "5mo_16mo" → "5mo" already seen; adds "16mo"
 #   "8mo_10mo" → "10mo" already seen; adds "8mo"   ← 8mo appears last (Strategy C)

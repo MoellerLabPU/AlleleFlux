@@ -190,7 +190,7 @@ def get_upstream_targets(wildcards):
     # Per-MAG ``preprocess_between/within_groups`` jobs WITHIN a combination
     # still run in parallel; inter-combination scheduling for the
     # preprocessing stages becomes serial (combo 1 -> combo 2 -> ...).
-    # Wall-clock cost on DRIDO-scale runs is a serial waterfall of N combos
+    # Wall-clock cost on large runs is a serial waterfall of N combos
     # through the preprocessing chain.
 
     return targets
