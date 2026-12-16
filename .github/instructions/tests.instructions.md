@@ -59,7 +59,7 @@ class TestExample(unittest.TestCase):
 
 ## Mocking Patterns
 
-- Mock `multiprocessing.Pool` for parallel processing tests
+- Scripts start workers through `WorkerPool` (`alleleflux/scripts/utilities/worker_pool.py`), not `multiprocessing.Pool`. On Linux a worker is a copy of the test process, so a `monkeypatch` applied before the pool is created is seen inside the workers
 - Mock statistical backends: `scipy.stats`, `statsmodels.formula.api.mixedlm`, R calls via rpy2
 - Mock I/O: `pandas.read_csv`, `pandas.DataFrame.to_csv`, `os.makedirs`
 - Mock `pysam` objects (AlignmentFile, FastaFile) for BAM/FASTA tests

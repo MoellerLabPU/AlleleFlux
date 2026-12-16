@@ -75,10 +75,10 @@ import argparse
 import logging
 import multiprocessing
 from functools import partial
-from multiprocessing import Pool
 import pandas as pd
 from pathlib import Path
 from alleleflux.scripts.utilities.logging_config import setup_logging
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +105,9 @@ def main():
     
     # Parallel processing with progress bar
     worker = functools.partial(process_single_mag, other_args=...)
-    with multiprocessing.Pool(processes=args.cpus) as pool:
+    # WorkerPool, never multiprocessing.Pool: a worker killed from outside stops
+    # the step with an error instead of leaving it waiting for ever.
+    with WorkerPool(processes=args.cpus) as pool:
         for result in tqdm(pool.imap_unordered(worker, metadata_files), total=len(metadata_files)):
             pass  # Results collected in worker
 ```
@@ -144,12 +146,12 @@ def run_cmh_test_in_r(pivoted_filtered: pd.DataFrame) -> Optional[float]:
 #### Parallelization Pattern
 ```python
 from functools import partial
-from multiprocessing import Pool
 from tqdm import tqdm
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 grouped = df.groupby(["contig", "gene_id", "position"])
 worker = partial(run_test_function, param1=val1, param2=val2)
-with Pool(processes=cpus) as pool:
+with WorkerPool(processes=cpus) as pool:  # the shared pool; a test forbids multiprocessing.Pool in scripts
     results = [res for res in tqdm(
         pool.imap_unordered(worker, grouped),
         total=len(grouped),

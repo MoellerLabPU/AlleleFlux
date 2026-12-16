@@ -20,7 +20,8 @@ dependencies:
   - jinja2
   - intervaltree
   - snakemake>=8.0.0
-  - snakemake-executor-plugin-cluster-generic
+  - snakemake-executor-plugin-slurm # native SLURM executor (profile: slurm_profile_native)
+  - snakemake-executor-plugin-cluster-generic # older profile: slurm_profile
   - rpy2 # Added for R integration
   - r-base # Required by rpy2
   - r-tidyr

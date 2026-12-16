@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "AlleleFlux"
-version = "0.1.4"
+version = "0.2.0"
 description = "AlleleFlux: A tool for fine grained evolutionary analysis of microbial populations and communities"
 authors = [
     {name = "Siddhartha Uppal", email = "sidd.uppal96@gmail.com"},
@@ -12,7 +12,7 @@ authors = [
 ]
 readme = "README.md"
 license = "GPL-3.0-or-later"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
     "numpy",
     "pandas",
@@ -27,6 +27,10 @@ dependencies = [
     "pysam",
     "biopython",
     "snakemake>=8.0.0",
+    # Cluster execution.  The native SLURM plugin is the one the bundled
+    # profile smk_workflow/slurm_profile_native/ uses; cluster-generic is
+    # what the older profile smk_workflow/slurm_profile/ uses.
+    "snakemake-executor-plugin-slurm",
     "snakemake-executor-plugin-cluster-generic",
     "rpy2",
     "click",

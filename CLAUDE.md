@@ -43,7 +43,7 @@ This project runs in **Hype Coach mode** by default — high energy, generous em
 
 Same rule (less rigid but same spirit) applies to other complex frameworks the user / I do not know deeply: pandas internals, pyarrow column storage, conda dependency resolution, etc. **Search before asserting.**
 
-**Why this is here:** during the DRIDO checkpoint investigation, repeated unverified claims about Snakemake evaluation order had to be retracted after the user checked job stats. Costly to trust. This rule mirrors [feedback-research-before-snakemake-claims](https://github.com/su2806/.claude/memory/feedback_research_before_snakemake_claims.md) in memory.
+**Why this is here:** during a checkpoint investigation on a large run, repeated unverified claims about Snakemake evaluation order had to be retracted after the user checked job stats. Costly to trust. This rule mirrors [feedback-research-before-snakemake-claims](https://github.com/su2806/.claude/memory/feedback_research_before_snakemake_claims.md) in memory.
 
 **Standing rituals** (full canon in `/home/su2806/.claude/projects/-home-su2806-AlleleFlux-dev/memory/`):
 
@@ -81,6 +81,31 @@ conda run -n alleleflux python -m pytest tests/ --cov=alleleflux --cov-report=ht
 
 See `.github/instructions/tests.instructions.md` for full test conventions (class naming, mocking patterns, data setup).
 
+### Package versions and the two test stacks
+
+No dependency carries a version cap, so GitHub CI and every new user get the newest release of everything. **A green run in an old local environment says nothing about a fresh install** (CI was red for six months in 2026 for exactly that reason). Minimum Python is 3.10.
+
+| Stack | Environment | What it stands for |
+|---|---|---|
+| newest | `alleleflux-latest` (rebuild: `conda env create -n alleleflux-latest -f environment.yml`) | what CI and a new user get; **the golden snapshot is captured here** |
+| local | `alleleflux` | the day-to-day environment; may lag behind |
+
+```bash
+# Unit tests on the newest stack (run in halves on a login node; the whole suite is long)
+conda run -n alleleflux-latest python -m pytest tests/ -m "not regression" --ignore=tests/regression -q
+
+# Regression: example data end to end, golden comparison + planted facts.
+# ALWAYS through `conda run`: the env's bare python picks up the wrong `alleleflux` commands.
+conda run -n alleleflux-latest python -m pytest tests/regression/ --regression-scenario all
+
+# Before saying "ready": what does CI say?
+conda run -n alleleflux gh run list --limit 6
+```
+
+- An older scipy answers some degenerate tests itself where a newer one returns no p-value; the p-values agree, the `notes` text does not. So an old local stack can fail the golden comparison on `notes` alone: rebuild the environment rather than "fix" the golden.
+- Two ordinary runs of the pipeline differ in the far decimals (about 1e-13) and in the column order of the outlier-gene tables: results arrive from parallel workers in varying order. For an exact before/after comparison, run with `resources.threads_per_job: 1` and `PYTHONHASHSEED=0`; then two runs of the same code are identical to the last digit.
+- `tests/docs/test_docs_match_cli.py` fails when the docs name a command, a flag or a config form that the code does not have, and when `alleleflux tools` misses an installed tool.
+
 ---
 
 ## Project Overview
@@ -101,35 +126,51 @@ Input BAM files
 
 ```
 alleleflux/
+├── cli.py               # `alleleflux` command: run, init-config, info, tools
+├── workflow.py          # starts Snakemake for `alleleflux run`
 ├── scripts/
 │   ├── analysis/
 │   │   ├── allele_frequency/    # allele_freq.py, allele_freq_cache.py,
 │   │   │                        # _allele_freq_common.py
+│   │   ├── ani/                 # pairwise_ani.py, strain_turnover.py,
+│   │   │                        # replacement_classification.py, ani_io.py, engine.py
 │   │   ├── scoring/             # scores.py, cmh_scores.py, gene_scores.py,
 │   │   │                        # taxa_scores.py
-│   │   └── profile_mags.py      # BAM pileup and gene mapping
+│   │   ├── profile_mags.py      # BAM pileup (samtools mpileup) and gene mapping
+│   │   ├── baseline_presence.py # was the allele already there at baseline?
+│   │   ├── rising_origin.py     # standing variation or de novo, for rising alleles
+│   │   └── gene_de_novo.py      # gene-level de novo accumulation
 │   ├── experimental/    # NOT in the paper, unvalidated, off by default:
 │   │                    # regional_contrast.py, regional_contrast_summary.py,
 │   │                    # outliers_genes.py
-│   ├── preprocessing/   # mag_metadata.py, quality_control.py,
-│   │                    # eligibility_table.py, preprocess_*.py
-│   ├── statistics/      # LMM.py, CMH.py, two_sample_paired/unpaired,
-│   │                    # single_sample
-│   ├── accessory/       # create_mag_mapping.py, coverage_and_allele_stats.py
-│   ├── utilities/       # utilities.py, logging_config.py
-│   ├── visualization/   # plotting tools
-│   └── evolution/       # dnds_from_timepoints.py
+│   ├── preprocessing/   # mag_metadata.py, quality_control.py, eligibility_table.py,
+│   │                    # preprocess_*.py, permute_metadata.py
+│   ├── statistics/      # LMM.py, CMH.py, two_sample_paired/unpaired, single_sample,
+│   │                    # poisson_rate_tests.py (gene de novo tests)
+│   ├── summary/         # p_value_summary.py, significant_sites_summary.py
+│   ├── evolution/       # dnds_from_timepoints.py, dnds_rollup.py
+│   ├── accessory/       # create_mag_mapping.py, coverage_and_allele_stats.py, ...
+│   ├── utilities/       # utilities.py, logging_config.py, worker_pool.py,
+│   │                    # cache_io.py, qc_metrics.py, site_depth_filter.py
+│   └── visualization/   # plot_scores.py, run_report.py, plot_allele_trajectory.py
 └── smk_workflow/
-    └── alleleflux_pipeline/
-        ├── Snakefile              # Unified entry point
-        ├── shared/common.smk      # Config parsing, resource helpers, cache helpers
-        ├── shared/dynamic_targets.smk  # Checkpoint-aware target generation
-        └── rules/                 # Rule modules (one per pipeline stage)
+    ├── config.template.yml        # Pipeline config template (ships in the package)
+    ├── slurm_profile_native/      # SLURM profile, native executor plugin (preferred)
+    ├── slurm_profile/             # SLURM profile, cluster-generic executor (legacy)
+    ├── alleleflux_pipeline/
+    │   ├── Snakefile              # Unified entry point
+    │   ├── shared/common.smk      # Config parsing, resource helpers, cache helpers
+    │   ├── shared/dynamic_targets.smk  # Checkpoint-aware target generation
+    │   └── rules/                 # Rule modules (one per pipeline stage)
+    └── visualization/             # Second, separate workflow: visualization.smk, smks/
 
 tests/                   # Mirror of alleleflux/scripts/ structure
-notebooks/               # Validation and benchmarking notebooks
-config.template.yml      # Pipeline config template
+tests/docs/              # The docs name only commands, flags and config forms that exist
+tests/regression/        # End-to-end runs of the bundled example data + golden snapshot
+docs/source/             # Sphinx + MyST docs (Read the Docs); examples/ holds the example data
+conda-recipe/meta.yaml   # Conda recipe
 environment.yml          # Conda environment spec
+CHANGELOG.md             # User-facing release notes
 ```
 
 **Pipeline optimization notes (2A/2B/2D):**
@@ -137,7 +178,7 @@ environment.yml          # Conda environment spec
 - **Eligibility**: `eligibility_table` runs per `{timepoints}-{groups}`, reads the comparison's per-timepoint QC dirs via `--qc_dirs` (two for longitudinal, one for single) and derives pairing and replicate counts itself over the two `--groups`.
 - **Cache**: `allele_freq_cache` is per (genome, single timepoint), group-independent: `allele_freq_cache/{timepoint}/{mag}_{timepoint}_allele_frequency.parquet`, built from that timepoint's QC table. Under `baseline_scope: cohort` on a fully dated sheet with a de novo analysis on, every eligible genome gets a cache at every witness timepoint (`cohort_witnesses`: `sheet` = every sheet timepoint and group, `comparisons` = compared ones only); no QC-passing sample there = zero-row cache (`--allow_empty`), which the de novo commands accept.
 - **Three labels**: `analysis.baseline_presence.pre_treatment_timepoints` (a list, default empty) splits "an earlier-dated sample carried the allele" into `standing_variation` (a pre-treatment witness carried it) and `first_seen_after_treatment_began` (only later-timepoint witnesses did). A witness's class is its timepoint label only; who is a witness (covered, dated strictly before the first carrier) does not change. At the gene level the label is reported, never counted.
-- **QC parallelism**: `quality_control.py` runs a `multiprocessing.Pool` over samples (one task per sample; the large lookup tables go to each worker once, through the pool initializer).
+- **QC parallelism**: `quality_control.py` runs a `WorkerPool` over samples (one task per sample; the large lookup tables go to each worker once, through the pool initializer).
 
 
 ---
@@ -151,11 +192,13 @@ The pipeline is driven by a YAML config with these top-level sections:
 - **`analysis`**:
   - `data_type`: `"single"` or `"longitudinal"` — **critical**, changes statistical tests, output structure, and timepoint handling
   - `timepoints_combinations`: List of `{earlier: ..., later: ...}` dicts (longitudinal; the later one is the focus) or `{timepoint: ...}` (single)
-  - `groups_combinations`: Group pairs to compare, e.g. `[["fat", "control"]]`
+  - `groups_combinations`: Group pairs to compare, each a `{treatment: ..., control: ...}` map (a plain list is not read)
   - `use_lmm`, `use_significance_tests`, `use_cmh`: Feature flags
 - **`quality_control`**: `min_sample_num`, `breadth_threshold`
 - **`statistics`**: p-value thresholds, FDR settings, preprocessing filters
 - **`resources`**: Per-rule CPUs, memory, time limits
+
+The template is `alleleflux/smk_workflow/config.template.yml`; `alleleflux init-config` builds a config from it (there is no `alleleflux init`).
 
 Runtime configs are auto-saved as `{output_dir}/config_runtime_{timestamp}.yml`.
 
@@ -167,14 +210,14 @@ Runtime configs are auto-saved as `{output_dir}/config_runtime_{timestamp}.yml`.
 
 ## SLURM Profiles — `slurm_profile_native/` (preferred) vs `slurm_profile/` (legacy)
 
-AlleleFlux supports two interchangeable SLURM profiles. Pick at runtime via `alleleflux run --profile <dir>`:
+Both profiles ship inside the package, under `alleleflux/smk_workflow/`. Pick at runtime via `alleleflux run --profile <dir>`:
 
 | Profile | Executor | Status |
 |---|---|---|
-| [`slurm_profile_native/`](file:///home/su2806/alleleflux_benchmark/slurm_profile_native/) | `snakemake-executor-plugin-slurm` v2.6+ | ✅ **Preferred.** Native, maintained, no status-cmd. |
-| [`slurm_profile/`](file:///home/su2806/alleleflux_benchmark/slurm_profile/) | `snakemake-executor-plugin-cluster-generic` v1.0.9 | ⚠️ Legacy. Known unfixed bug (see plugin issue #25) where the status callback misreports COMPLETED jobs as failed under signal pressure — causes 10s–1000s of spurious "(command exited with non-zero exit code)" entries per long DRIDO run. Keep for fallback only. |
+| `alleleflux/smk_workflow/slurm_profile_native/` | `snakemake-executor-plugin-slurm` | ✅ **Preferred.** Native, maintained, no status-cmd. A dependency of the package since 0.2.0. |
+| `alleleflux/smk_workflow/slurm_profile/` | `snakemake-executor-plugin-cluster-generic` | ⚠️ Legacy. Known unfixed bug (see plugin issue #25) where the status callback misreports COMPLETED jobs as failed under signal pressure — causes 10s–1000s of spurious "(command exited with non-zero exit code)" entries per long run. Keep for fallback only. |
 
-Rules in [`alleleflux/smk_workflow/.../rules/`](file:///home/su2806/AlleleFlux-dev/alleleflux/smk_workflow/alleleflux_pipeline/rules/) declare **both** resource directives:
+Rules in `alleleflux/smk_workflow/alleleflux_pipeline/rules/` declare **both** resource directives:
 
 ```python
 resources:
@@ -183,19 +226,23 @@ resources:
     runtime=get_runtime("rule_name"),   # int minutes — used by plugin-slurm
 ```
 
-Each executor reads only the directive it understands; the other is silently ignored by Snakemake. No per-profile rule files needed. The helpers live in [`shared/common.smk`](file:///home/su2806/AlleleFlux-dev/alleleflux/smk_workflow/alleleflux_pipeline/shared/common.smk).
+Each executor reads only the directive it understands; the other is silently ignored by Snakemake. No per-profile rule files needed. The helpers live in `shared/common.smk`.
 
-**Switching profiles:**
+**Switching profiles** (copy the profile next to the run first, then edit it for the cluster):
 
 ```bash
-alleleflux run -w <output_dir> -c <config.yml> --profile /home/su2806/alleleflux_benchmark/slurm_profile_native/   # preferred
-alleleflux run -w <output_dir> -c <config.yml> --profile /home/su2806/alleleflux_benchmark/slurm_profile/          # fallback
+PKG=$(python -c "import alleleflux; print(alleleflux.__path__[0])")
+cp -r $PKG/smk_workflow/slurm_profile_native ./
+alleleflux run -w <output_dir> -c <config.yml> --profile ./slurm_profile_native   # preferred
+alleleflux run -w <output_dir> -c <config.yml> --profile ./slurm_profile          # fallback (copied the same way)
 ```
 
-**Della-specific defaults baked into `slurm_profile_native/config.yaml`:**
-- `slurm_account: amoeller` (verify with `sacctmgr show user $USER format=DefaultAccount`)
-- `slurm_partition: cpu`
-- `slurm-logdir: logs` (relative to working dir; successful-job logs auto-deleted, failed kept)
+**Defaults in `slurm_profile_native/config.yaml`:**
+- `slurm_account` is not set: the plugin detects it (check with `sacctmgr show user $USER format=DefaultAccount`)
+- `slurm_partition` is not set: SLURM uses the cluster's default partition
+- `slurm-logdir: slurm_logs` (relative to working dir; one log per job under `<logdir>/<rule>/`)
+
+Copies of these profiles kept outside the repository can fall behind the ones in the package: compare before using one.
 
 **Pitfall to know about plugin-slurm:** sbatch `--output` path is **not** templatable per rule — see plugin issue #11. The plugin uses a flat `<logdir>/<rule>/<jobname>-<jobid>.log` layout. Rich per-rule organization needs Snakemake's native `log:` directive in the rule, not the SLURM output flag.
 
@@ -219,6 +266,7 @@ import argparse, logging, multiprocessing, functools
 from pathlib import Path
 from tqdm import tqdm
 from alleleflux.scripts.utilities.logging_config import setup_logging
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 logger = logging.getLogger(__name__)
 
@@ -236,7 +284,9 @@ def main():
 
     metadata_files = list(Path(args.rootDir).glob("*_metadata.tsv"))
     worker = functools.partial(process_single_mag, param=args.param)
-    with multiprocessing.Pool(processes=args.cpus) as pool:
+    # WorkerPool, never multiprocessing.Pool (see "Parallelization" below).
+    # Create the pool BEFORE the progress bar: its workers start at creation.
+    with WorkerPool(processes=args.cpus) as pool:
         for result in tqdm(pool.imap_unordered(worker, metadata_files), total=len(metadata_files)):
             pass
 ```
@@ -250,20 +300,26 @@ def main():
 
 ### Profile File Format
 
-TSV with columns: `contig, position, ref_base, total_coverage, A, C, G, T, N, gene_id`  
-(`mapq_scores` was removed in the samtools mpileup optimization.)
+TSV with columns: `contig, position, ref_base, total_coverage, A, C, G, T, gene_id`  
+`total_coverage` is A+C+G+T. There is no `N` column and no `mapq_scores` column (`PROFILE_HEADER` in `profile_mags.py`); profiles written by 0.1.x have both and are not supported: re-profile.
 
 ### Parallelization
 
+Every script starts its worker processes through the shared pool, `WorkerPool` (`alleleflux/scripts/utilities/worker_pool.py`). A test fails if any script calls `multiprocessing.Pool(...)` itself (`tests/utilities/test_worker_pool.py`).
+
 ```python
 from functools import partial
-from multiprocessing import Pool
 from tqdm import tqdm
+from alleleflux.scripts.utilities.worker_pool import WorkerPool
 
 worker = partial(run_test_function, param1=val1, param2=val2)
-with Pool(processes=cpus) as pool:
+with WorkerPool(processes=cpus) as pool:        # initializer= / initargs= for large lookup tables
     results = [r for r in tqdm(pool.imap_unordered(worker, items), total=len(items)) if r is not None]
 ```
+
+Why the shared pool:
+- A worker killed from outside (out of memory, a node's process monitor) stops the step with an error. `multiprocessing.Pool` waits forever instead.
+- How workers start is decided in one place, `worker_start_context()`: on Linux a worker is a copy of the parent ("fork") on every Python version, so workers keep the parent's logging set-up and share what the start-up function is handed. Python 3.14 changed its own default to fresh workers; the pool does not follow it. macOS and Windows keep their own default (fresh workers).
 
 ### Memory Optimization
 
@@ -375,6 +431,10 @@ These paths are only accessible from Della HPC nodes, not local machines.
 - **Don't** hardcode group/timepoint names — read from config or metadata
 - **Don't** call `setup_logging()` more than once
 - **Don't** use `print()` for output — use `logger`
+- **Don't** call `multiprocessing.Pool` in a script — use `WorkerPool`
+- **Don't** write into an array that pandas handed out (`.to_numpy()`, `.values`): on pandas 3 it can be read-only. Build a new array (`keep = keep & other`, `np.clip(arr, lo, hi)` without `out=`)
+- **Don't** test a text column with `dtype == object`: pandas 3 has its own text type. In tests use `tests/text_columns.py::is_plain_text`
+- **Don't** leave a rule file (`*.smk`, `Snakefile`) without a final newline (Snakemake 9.24.0 mis-reads it; a test checks this)
 
 ---
 
@@ -417,4 +477,6 @@ done
 - Snakemake: `.github/instructions/snakemake.instructions.md`
 - Environment: `.github/instructions/environment.instructions.md`
 - Development: `CONTRIBUTING.md`
-- Config template: `config.template.yml`
+- Config template: `alleleflux/smk_workflow/config.template.yml`
+- Release notes: `CHANGELOG.md`
+- Regression suite: `tests/regression/README.md`
