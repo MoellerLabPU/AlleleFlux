@@ -10,7 +10,7 @@ AlleleFlux requires several input files. This guide covers preparation and forma
 | **Reference FASTA** | `.fa` / `.fasta` | Combined MAG contigs. Header format: `<MAG_ID>.fa_<contig_ID>` |
 | **Prodigal genes** | `.fna` | Nucleotide ORF predictions matching reference contig IDs |
 | **Metadata TSV** | `.tsv` | Sample information with `sample_id`, `bam_path`, `subjectID`, `group`, `replicate`. For longitudinal: add `time` |
-| **MAG mapping** | `.tsv` | Contig → MAG assignments (`contig_name`, `mag_id`) |
+| **MAG mapping** | `.tsv` | Contig → MAG assignments (columns `mag_id`, `contig_id`) |
 | **GTDB taxonomy** | `.tsv` (optional) | `gtdbtk.bac120.summary.tsv` for taxonomic aggregation |
 
 ## Metadata File Format
@@ -39,29 +39,29 @@ S3         /data/S3.sorted.bam       subject3   healthy  A
 S4         /data/S4.sorted.bam       subject4   healthy  B
 ```
 
-## Minimal Configuration
+## The Config Keys You Must Set
 
-Create `config.yml` with paths to your files:
+Start from the template (`alleleflux init-config`, or copy `config.template.yml` out of the package) and change these parts. Keep the template's other sections as they are: the run needs them.
 
 ```yaml
-data_type: "longitudinal"  # or "single"
-
 input:
   fasta_path: "reference.fa"
   prodigal_path: "genes.fna"
   metadata_path: "metadata.tsv"
   mag_mapping_path: "mag_mapping.tsv"
-  gtdb_path: "gtdbtk.tsv"  # optional
+  gtdb_path: "gtdbtk.tsv"
 
 output:
   root_dir: "output/"
 
 analysis:
+  data_type: "longitudinal"  # or "single"
   timepoints_combinations:
     - earlier: pre
       later: post
   groups_combinations:
-    - ["treatment", "control"]
+    - treatment: "treatment"
+      control: "control"
   use_lmm: true
   use_significance_tests: true
   use_cmh: true

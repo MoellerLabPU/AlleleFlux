@@ -1,8 +1,30 @@
 # Strain Turnover and Baseline Presence
 
-This guide covers the four commands that answer two questions the statistical
-tests cannot: **did a mouse's strain of a MAG change between timepoints?** and
-**was a significant allele already present at baseline?**
+This guide covers four commands that answer two questions the statistical tests cannot. **Strain turnover:** did a mouse's strain of a MAG (metagenome-assembled genome) change between timepoints? **Baseline presence:** was a significant allele already present at baseline (*standing variation*), or does it look new (*de novo*)? Switch them on for longitudinal data when you want to tell evolution within one strain apart from a strain swap or a newly arrived allele; you get strain verdicts per mouse and MAG, one table for filtering MAGs, and an origin label for every significant allele.
+
+A few words used throughout:
+
+| Word | Meaning |
+|---|---|
+| ANI | average nucleotide identity: how alike two samples of the same MAG are, position by position |
+| mouse | a subject; the column names say "mouse" |
+| replicate | the unit of subjects that share a microbiome; in the examples, a cage of co-housed mice |
+| baseline | the earlier samples an allele is looked up in |
+
+## Switch it on
+
+```yaml
+analysis:
+  data_type: "longitudinal"            # longitudinal data only
+  use_pairwise_ani: true
+  use_strain_turnover: true            # needs use_pairwise_ani
+  use_baseline_presence: true
+  baseline_presence:
+    summary: two_sample_paired         # the test family whose significant sites are checked (not CMH)
+    test_type: two_sample_paired_tTest
+```
+
+The three flags switch on four commands:
 
 ```
 profiles ──► alleleflux-pairwise-ani ──► alleleflux-strain-turnover ──► alleleflux-replacement-classification
@@ -12,9 +34,124 @@ p_value_summary ─────────────────────�
 
 All four are wired into the workflow behind three flags (`use_pairwise_ani`,
 `use_strain_turnover`, `use_baseline_presence`) and can also be run by hand on
-any completed run.  Longitudinal data only.
+any completed run ([Running by hand](#running-by-hand)).  Longitudinal data only.
+Every other setting has a default: see [All settings](#all-settings).
 
-## Why these exist
+Two things to check before a long run:
+
+* The default baseline scope, `cohort`, reads a `collection_date` column (`YYYY-MM-DD`) in the metadata. Which earlier samples count as baseline, and the other choices: [Which samples are the baseline](#which-samples-are-the-baseline-baseline_scope).
+* CMH results cannot feed baseline presence. If your main test is CMH, also switch on a per-base test and point `summary` / `test_type` at it ([why](#step-4-baseline-presence-alleleflux-baseline-presence)).
+
+## What you get
+
+| File | Folder | One row per | Read it for |
+|---|---|---|---|
+| `{mag}_pairwise_ani.tsv` | `pairwise_ani/` | pair of samples | conANI and popANI of the pair |
+| `{mag}_strain_turnover.tsv` | `strain_turnover/` | mouse and transition | both ANI values, the fraction compared, and both verdicts |
+| `{mag}_turnover_rollup.tsv` | `strain_turnover/` | group and transition | counts of each verdict |
+| `replacement_classification.tsv` | `strain_turnover/` | MAG × group × transition × metric | `strain_status`: which MAGs to keep |
+| `{comparison}_{family}_{statistic}_baseline_presence.tsv.gz` | `baseline_presence/` | site × allele × sample | each sample's status (the long table) |
+| `..._baseline_presence_summary.tsv` | `baseline_presence/` | site × allele | `origin_any_mouse` |
+| `..._baseline_presence_rising.tsv` | `baseline_presence/` | site × allele × group it rose in | counting standing vs de novo |
+| `rising_origin_alleles.tsv`, `rising_origin_summary.tsv` | `baseline_presence/rising_origin/` | rising allele; origin label | every comparison's rising alleles, and the tally |
+
+Every column is listed in [Outputs](../reference/outputs.md#strain-turnover-and-baseline-presence-outputs); the baseline-presence tables are also described [below](#baseline-presence-tables-column-by-column).
+
+## How to read the result
+
+### Did the strain change?
+
+Open `{mag}_strain_turnover.tsv`. Each row is one mouse and one transition (`EARLIER:LATER`), with two verdicts:
+
+| verdict | rule | reading |
+|---|---|---|
+| `strain_replacement` | popANI < `pop_threshold` (default 0.99999) | the strain was replaced, or an invisible-at-baseline strain took over |
+| `dominant_strain_change` | conANI < `con_threshold` (default 0.999) | the dominant strain swapped even if the old one lingers |
+
+A verdict of `<NA>` means undetermined: the two samples compared too little of the genome. The `background` column sums the two verdicts up in one word. How the verdicts are made: [Step 2](#step-2-strain-turnover-alleleflux-strain-turnover).
+
+### Which MAGs to keep: `strain_status`
+
+An enrichment analysis over significant sites should leave out MAGs whose strain background changed. Otherwise the sites reflect strain identity rather than evolution within a strain.
+
+`replacement_classification.tsv` is the input for that strain-aware filter.  Filter on the
+`strain_status` column and **keep** the MAG × group × transition keys that read
+`not_replaced`, before counting significant sites.
+
+Do not write the filter the other way round ("drop the keys where the
+background changed").  A key is in one of three situations:
+
+| `strain_status` | meaning |
+|---|---|
+| `replaced` | at least `min_voters` mice had a verdict and more than half changed |
+| `not_replaced` | at least `min_voters` mice had a verdict and half or fewer changed |
+| `too_few_voters`, `no_voters` | not enough mice could be checked to say |
+
+In sparsely covered data most keys are in the third row, because a mouse only
+gets a verdict when both of its samples cover enough of the genome.  Dropping
+the `replaced` keys keeps all of those unchecked keys as if they had passed.
+For the same reason the yes/no columns are left **blank** below the floor
+instead of `False`: a blank cannot be read as "checked, and it did not change".
+
+Both metrics are in the table, one under the other, told apart by the `metric` column. How the vote works and its settings: [Step 3](#step-3-replacement-classification-alleleflux-replacement-classification).
+
+### Choosing a threshold
+
+Both verdicts are always reported so the choice is made in the analysis, not
+baked into the files.  `strain_replacement` at popANI 0.99999 is the strict
+same-strain line and flags many pairs in deeply sampled data;
+`dominant_strain_change` at conANI 0.999 is far more conservative.  Compare
+the two counts in `replacement_classification.tsv` before deciding which
+column an enrichment filter reads.
+
+### Was the allele there at baseline?
+
+Open the rising table, `..._baseline_presence_rising.tsv`: one row per significant allele and group it rose in. Count standing vs de novo from this table, using `origin_any_mouse`:
+
+| `origin_any_mouse` | meaning |
+|---|---|
+| `standing_variation` | a covered earlier sample had the allele present |
+| `de_novo_candidate_below_detection_at_{earlier}` | no earlier sample had it present, but one had a few reads of it under the detection bar |
+| `de_novo_candidate` | covered earlier samples, none with the allele |
+| `{earlier}_not_covered` | no earlier sample was covered at the site |
+| `allele_not_present_at_{later}` | no covered later sample shows the allele |
+| `first_seen_after_treatment_began` | only witnesses sampled after treatment began carried it (only when `pre_treatment_timepoints` is set; see [Three labels](#three-labels-pre_treatment_timepoints)) |
+
+Every column or label that refers to a timepoint uses the comparison's own
+labels, exactly as the metadata spells them: `n_pre_samples_covered`,
+`allele_absent_at_end`, `de_novo_candidate_below_detection_at_5mo`.  Nothing
+is hard-coded.
+
+Before de novo alleles are counted across comparisons, two rules relabel some of them (neighbours on one contig, and alleles that came with a new strain): see [Across comparisons](#across-comparisons-the-cluster-rule-and-the-strain-gate).
+
+### Worked example (synthetic)
+
+Four mice, two per group, sampled at `pre` and `end`; allele G at one site.
+Baseline reads of G / total: m1 5/30, m2 0/30, m3 1/30, m4 0/2.
+
+| mouse | pre status | end status | origin_in_own_mouse |
+|---|---|---|---|
+| m1 | present | present | standing_variation |
+| m2 | absent | present | de_novo_candidate |
+| m3 | below_detection | present | de_novo_candidate_below_detection_at_pre |
+| m4 | not_covered | present | pre_not_covered |
+
+Summary row: `origin_any_mouse = standing_variation` (m1 had it);
+`n_pre_samples_allele_present / n_pre_samples_covered = 1 / 3` (m4 is not
+covered and out of the denominator); `total_reads_pre = 92`,
+`allele_reads_pre = 6` (m4's two reads **are** in the total).
+
+A rising-table example (a different site from the one above): G and A tie, G
+rose in fat by +0.667 and in control by +0.017, A fell in both.  The rising
+table has two rows, both G, and none for A.  The fat row is
+`standing_variation` (a fat or control mouse had G at `pre`).  The control row
+is `allele_not_present_at_end`: its `end` check looks at control mice only, and
+neither has G above the bar there (2/30 and 0/30 reads), although the summary,
+which pools both groups' `end` samples, calls G standing.
+
+## Details
+
+### Why these checks exist
 
 A significant site says that an allele's frequency differs between groups or
 changed within a group.  Two very different histories produce the same p-value:
@@ -31,7 +168,7 @@ An enrichment analysis over significant sites should exclude MAGs whose strain
 background changed, otherwise the sites reflect strain identity rather than
 evolution within a strain.
 
-## Step 1: pairwise ANI (`alleleflux-pairwise-ani`)
+### Step 1: pairwise ANI (`alleleflux-pairwise-ani`)
 
 One job per MAG.  For every pair of samples that passed QC it computes, over
 the positions covered by at least `min_cov` reads in **both** samples:
@@ -64,28 +201,24 @@ pair.
 The filter-by-filter reference, with a worked position, lives with the code at
 `alleleflux/scripts/analysis/ani/README.md`.
 
-## Step 2: strain turnover (`alleleflux-strain-turnover`)
+### Step 2: strain turnover (`alleleflux-strain-turnover`)
 
 One job per MAG, seconds each (a local rule in the workflow).  For every mouse
 and every configured transition (`EARLIER:LATER`) it takes that mouse's pair
-from the ANI table and issues two verdicts:
-
-| verdict | rule | reading |
-|---|---|---|
-| `strain_replacement` | popANI < `pop_threshold` (default 0.99999) | the strain was replaced, or an invisible-at-baseline strain took over |
-| `dominant_strain_change` | conANI < `con_threshold` (default 0.999) | the dominant strain swapped even if the old one lingers |
+from the ANI table and issues the two verdicts shown in [Did the strain change?](#did-the-strain-change).
 
 A verdict is only issued when the pair compared at least `min_compared` of the
 genome (default 0.1) and at least one position; otherwise both verdicts are
 `<NA>` (undetermined), never a silent False.  A `background` label summarises
-the two: `stable`, `strain_replacement`, `dominant_strain_change`, or
+the two: `stable`, `strain_replacement`, `dominant_strain_change`,
+`strain_replacement+dominant_strain_change` (both verdicts are yes), or
 `undetermined`.
 
 Outputs per MAG: `{mag}_strain_turnover.tsv` (one row per mouse and
 transition, with both ANI values, the fraction compared, and both verdicts) and
 `{mag}_turnover_rollup.tsv` (counts per group and transition).
 
-## Step 3: replacement classification (`alleleflux-replacement-classification`)
+### Step 3: replacement classification (`alleleflux-replacement-classification`)
 
 Runs once over every MAG's turnover table and writes one file,
 `replacement_classification.tsv`: one row per MAG, transition and metric, with
@@ -96,24 +229,7 @@ the metadata has no replicate column, replicate equals subject and the two
 blocks agree).  Both metrics are always reported, stacked, with a `metric`
 column, so the choice of threshold is made downstream.
 
-This table is the input for a strain-aware enrichment filter.  Filter on the
-`strain_status` column and **keep** the MAG × group × transition keys that read
-`not_replaced`, before counting significant sites.
-
-Do not write the filter the other way round ("drop the keys where the
-background changed").  A key is in one of three situations:
-
-| `strain_status` | meaning |
-|---|---|
-| `replaced` | at least `min_voters` mice had a verdict and more than half changed |
-| `not_replaced` | at least `min_voters` mice had a verdict and half or fewer changed |
-| `too_few_voters`, `no_voters` | not enough mice could be checked to say |
-
-In sparsely covered data most keys are in the third row, because a mouse only
-gets a verdict when both of its samples cover enough of the genome.  Dropping
-the `replaced` keys keeps all of those unchecked keys as if they had passed.
-For the same reason the yes/no columns are left **blank** below the floor
-instead of `False`: a blank cannot be read as "checked, and it did not change".
+How to filter on its `strain_status` column: [Which MAGs to keep](#which-mags-to-keep-strain_status).
 
 Three settings under `strain_turnover` in the config shape the status:
 `min_voters` (default 8), `vote_rule` (`majority` by default; `any` flags a key
@@ -139,7 +255,7 @@ carry ANI numbers, computed from too little of the genome to trust, and
 `average` leaves those out of the mean.  A replicate with a single subject gives
 the same answer under all three rules.
 
-## Step 4: baseline presence (`alleleflux-baseline-presence`)
+### Step 4: baseline presence (`alleleflux-baseline-presence`)
 
 One job per `{timepoints}-{groups}` comparison, after the statistics.  It reads
 the comparison's `p_value_summary` file for one test family, keeps the
@@ -313,9 +429,9 @@ arisen under treatment, which is exactly the event the analysis looks for.
 
 `analysis.baseline_presence.pre_treatment_timepoints` is a list of timepoint
 labels (as spelled in the sheet's `time` column) that were sampled before
-treatment began.  The default is an empty list: no split, two labels as
-before.  With the list filled, "an earlier sample carried the allele" splits
-in two:
+treatment began.  The default is an empty list: no split, so there are two
+labels only.  With the list filled, "an earlier sample carried the allele"
+splits in two:
 
 | Witnesses that carry the allele | Label |
 |---|---|
@@ -390,14 +506,7 @@ refuse `--pre_treatment_timepoints` in the same three cases: a scope other
 than `cohort`, a sheet without a date for every sample, and a label that is no
 timepoint of the samples they read.
 
-### Naming
-
-Every column or label that refers to a timepoint uses the comparison's own
-labels, exactly as the metadata spells them: `n_pre_samples_covered`,
-`allele_absent_at_end`, `de_novo_candidate_below_detection_at_5mo`.  Nothing
-is hard-coded.
-
-### Outputs
+### Baseline-presence tables, column by column
 
 **Long table**, `{comparison}_{family}_{statistic}_baseline_presence.tsv.gz`:
 one row per site × allele × sample with `allele_reads`, `total_reads`,
@@ -451,7 +560,7 @@ Its columns come in two kinds:
   can disagree on purpose: a `de_novo_candidate` site can have a few baseline
   reads of the allele sitting in samples under the detection bar.
 
-**Rising table**, `..._baseline_presence_rising.tsv`: Rising table: the summary's columns plus `rose_in`, `frequency_change`, `n_replicates`, `n_mice`; one row per (site, allele, group the allele rose in). At a biallelic site both alleles tie on the p-value and both are listed in the summary, but only one rose; the one that fell was the common allele at baseline and always reads standing. The rising table leaves it out, and checks end-point presence in the `rose_in` group only. Count standing vs de novo from this table.
+**Rising table**, `..._baseline_presence_rising.tsv`: the summary's columns plus `rose_in`, `frequency_change`, `n_replicates`, `n_mice`; one row per (site, allele, group the allele rose in). At a biallelic site both alleles tie on the p-value and both are listed in the summary, but only one rose; the one that fell was the common allele at baseline and always reads standing. The rising table leaves it out, and checks end-point presence in the `rose_in` group only. Count standing vs de novo from this table.
 
 "Rose" means `frequency_change > 0`, computed the way the within-group test
 measures change: each mouse sampled at both timepoints, later minus earlier
@@ -461,7 +570,9 @@ asked about its own group only; a between-group site about both groups, so an
 allele that rose in both gets one row per group.  Alleles with no mouse sampled
 at both timepoints have no change and no row; the run log counts them.
 
-**Across comparisons:** `alleleflux-rising-origin` tallies every rising
+### Across comparisons: the cluster rule and the strain gate
+
+`alleleflux-rising-origin` tallies every rising
 table into one summary (see [Outputs](../reference/outputs.md)).  Before
 counting it applies two rules to the de novo alleles, in this order:
 
@@ -494,32 +605,7 @@ The workflow runs it once, after the last baseline-presence job, with the
 run's classification table and turnover tables; by hand it takes one
 classification table per voter floor and the turnover folder.
 
-### Worked example (synthetic)
-
-Four mice, two per group, sampled at `pre` and `end`; allele G at one site.
-Baseline reads of G / total: m1 5/30, m2 0/30, m3 1/30, m4 0/2.
-
-| mouse | pre status | end status | origin_in_own_mouse |
-|---|---|---|---|
-| m1 | present | present | standing_variation |
-| m2 | absent | present | de_novo_candidate |
-| m3 | below_detection | present | de_novo_candidate_below_detection_at_pre |
-| m4 | not_covered | present | pre_not_covered |
-
-Summary row: `origin_any_mouse = standing_variation` (m1 had it);
-`n_pre_samples_allele_present / n_pre_samples_covered = 1 / 3` (m4 is not
-covered and out of the denominator); `total_reads_pre = 92`,
-`allele_reads_pre = 6` (m4's two reads **are** in the total).
-
-A rising-table example (a different site from the one above): G and A tie, G
-rose in fat by +0.667 and in control by +0.017, A fell in both.  The rising
-table has two rows, both G, and none for A.  The fat row is
-`standing_variation` (a fat or control mouse had G at `pre`).  The control row
-is `allele_not_present_at_end`: its `end` check looks at control mice only, and
-neither has G above the bar there (2/30 and 0/30 reads), although the summary,
-which pools both groups' `end` samples, calls G standing.
-
-## Running by hand
+### Running by hand
 
 ```bash
 # One MAG's ANI table (QC files: one per timepoint)
@@ -551,7 +637,7 @@ of those samples and stops on a missing one.  The workflow always passes both
 lists, so it asks for exactly the caches it built.  Add
 `--pre_treatment_timepoints pre` for the three-label split.
 
-## In the workflow
+### All settings
 
 ```yaml
 analysis:
@@ -592,12 +678,3 @@ MAGs the eligibility (and, when enabled, preprocessing) checkpoints admitted.
 MAGs no test ran on never get an ANI job.  Strain turnover and classification
 are local rules (seconds each); pairwise ANI and baseline presence are cluster
 jobs whose cost is dominated by loading profiles.
-
-## Choosing a threshold
-
-Both verdicts are always reported so the choice is made in the analysis, not
-baked into the files.  `strain_replacement` at popANI 0.99999 is the strict
-same-strain line and flags many pairs in deeply sampled data;
-`dominant_strain_change` at conANI 0.999 is far more conservative.  Compare
-the two counts in `replacement_classification.tsv` before deciding which
-column an enrichment filter reads.

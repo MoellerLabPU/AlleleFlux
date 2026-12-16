@@ -1,12 +1,14 @@
 # Output Files Reference
 
-AlleleFlux generates structured outputs organized by analysis type and data type.
+This page lists every file AlleleFlux writes and the columns of each table. **How to read it:** find the folder in the tree below, then jump to that file's section with the table of contents. Each section gives the file's path, one line on what a row is, and a table of its columns. Placeholders in paths: `{timepoints}` is `{earlier}_{later}` for longitudinal data and the timepoint itself for single data, `{groups}` is `{treatment}_{control}`, `{mag}` is a MAG (metagenome-assembled genome) id.
 
 ## Output Directory Structure
 
 ```text
 {root_dir}/
-└── {data_type}/                    # "single" or "longitudinal"
+├── alleleflux_{timestamp}.log      # Log of each `alleleflux run`
+├── config_runtime_{timestamp}.yml  # The settings each run used
+└── {data_type}/                    # "single_timepoint" or "longitudinal"
     ├── profiles/                   # Sample profiles (per MAG)
     ├── inputMetadata/              # MAG-sample mappings, one folder per timepoint
     │   └── inputMetadata_{timepoint}/
@@ -15,20 +17,40 @@ AlleleFlux generates structured outputs organized by analysis type and data type
     ├── eligibility_table_*.tsv     # MAG test eligibility, one per comparison
     ├── allele_freq_cache/          # Per-sample allele frequencies, one folder per timepoint
     │   └── {timepoint}/
+    ├── site_depth_filter/          # Run-level summary of the per-site depth filter
     ├── allele_analysis/            # Allele frequencies
+    │   └── allele_analysis_{timepoints}-{groups}/
+    ├── preprocessing_eligibility/  # MAGs left after the preprocessing filter, one table per comparison
     ├── significance_tests/         # Statistical test results
+    │   ├── preprocessed_between_groups_*/
+    │   ├── preprocessed_within_groups_*/   # longitudinal data
     │   ├── two_sample_unpaired_*/
     │   ├── two_sample_paired_*/
     │   ├── single_sample_*/
     │   ├── lmm_*/
     │   └── cmh_*/
+    ├── p_value_summary/            # Per-site p-values and q-values per test
+    │   ├── {timepoints}-{groups}/
+    │   └── significant_sites_summary/
     ├── scores/                     # Parallelism & divergence scores
     │   ├── intermediate/MAG_scores_*/
     │   └── processed/
     │       ├── combined/           # MAG-level summaries
-    │       └── gene_scores_*/      # Gene-level summaries
-    └── outlier_genes/              # Outlier gene detection
+    │       └── gene_scores_*/      # Gene-level summaries (use_gene_scores)
+    ├── outlier_genes/              # Outlier gene detection (experimental, off by default)
+    ├── dnds_analysis/              # dN/dS, one folder per cell (longitudinal data, use_dnds)
+    ├── pairwise_ani/               # Pairwise conANI/popANI (use_pairwise_ani)
+    ├── strain_turnover/            # Strain verdicts per MAG (use_strain_turnover)
+    ├── baseline_presence/          # Allele present at baseline? (use_baseline_presence)
+    │   └── rising_origin/
+    ├── gene_de_novo/               # Gene-level de novo tests (use_gene_de_novo)
+    │   └── {timepoints}-{groups}/
+    ├── regional_contrast/          # Regional contrast (experimental, off by default)
+    ├── figures/                    # Score figures and run_report.html (figures.enabled)
+    └── permuted_metadata/          # Permuted sample sheets (permuted runs that generate them)
 ```
+
+Folders marked with a switch appear only when it is on; `use_dnds` and `figures.enabled` are on by default, the others off.
 
 ## Core Output Files
 
@@ -128,7 +150,7 @@ A MAG appears in the table only when both tested groups have at least one sample
 
 **Path:** `allele_freq_cache/{timepoint}/{mag}_{timepoint}_allele_frequency.parquet`
 
-One Parquet file per MAG per **single timepoint**, holding one row per (contig, position, sample) for every QC-passing sample of that timepoint, all groups together. It is built from the MAG's QC table of the same timepoint and is read by every comparison that names the timepoint. See [Allele Frequency Cache Architecture](../usage/allele_freq_cache_architecture.md).
+One Parquet file per MAG per **single timepoint**, holding one row per (contig, position, sample) for every QC-passing sample of that timepoint, all groups together. Columns: `contig`, `position`, `ref_base`, `gene_id`, `total_coverage`, `A`, `C`, `G`, `T`, `sample_id`, `group`, `subjectID`, `replicate`, `A_frequency`, `T_frequency`, `G_frequency`, `C_frequency` and, for longitudinal data, `time`. It is built from the MAG's QC table of the same timepoint and is read by every comparison that names the timepoint. See [Allele Frequency Cache Architecture](../usage/allele_freq_cache_architecture.md).
 
 Which (MAG, timepoint) pairs get a cache:
 
@@ -143,19 +165,17 @@ The second row exists because, under the cohort scope, a sample at *any* timepoi
 
 ### Allele Frequency Files
 
-**Path:** `allele_analysis/allele_analysis_{timepoints}-{groups}/{mag}_allele_frequency_*.tsv.gz`
+**Path:** `allele_analysis/allele_analysis_{timepoints}-{groups}/`
 
-Position-level allele frequencies across samples.
+Per-site allele frequencies of the two groups of a comparison, read from the cache. All files are Parquet; read them with `pandas.read_parquet`. `{base}` is `A`, `T`, `G` or `C`.
 
-| Column | Type | Description |
-|--------|------|-------------|
-| `contig` | str | Contig identifier |
-| `position` | int | 0-based position |
-| `ref_base` | str | Reference base |
-| `{sample}_allele_freq` | float | Allele frequency in sample (0-1) |
-| `{sample}_alt_allele` | str | Most common non-reference allele |
-| `{sample}_coverage` | int | Read depth |
-| `gene_id` | str | Overlapping gene |
+| File | Data | Rows | Columns |
+|---|---|---|---|
+| `{mag}_allele_frequency_changes_mean.parquet` | longitudinal | one per site × group × replicate | `contig`, `gene_id`, `position`, `replicate`, `group`, `{base}_frequency_diff_mean` (the replicate's mean change, later minus earlier), `subjectID_count` (subjects averaged) |
+| `{mag}_allele_frequency_changes_no_zero-diff.parquet` | longitudinal, when zero-difference filtering is on (`quality_control.disable_zero_diff_filtering: false`, the default) | one per site × subject | `subjectID`, `gene_id`, `contig`, `position`, `replicate`, `group`, `{base}_frequency_{earlier}`, `{base}_frequency_{later}`, `{base}_frequency_diff` |
+| `{mag}_allele_frequency_changes.parquet` | longitudinal, only with `analysis.save_archival_changes: true` | one per site × subject | the per-subject change table with the frequency and coverage columns of both timepoints; no later step reads it |
+| `{mag}_allele_frequency_single.parquet` | single | one per site × sample | `contig`, `position`, `gene_id`, `total_coverage`, `A`, `C`, `G`, `T`, `group`, `subjectID`, `replicate`, `{base}_frequency` |
+| `{mag}_allele_frequency_no_constant.parquet` | single, when zero-difference filtering is on | the same, without sites where no base varies across samples | as above |
 
 ### Site-Depth Filter Sidecars
 
@@ -177,19 +197,13 @@ The workflow's `site_depth_filter_summary` rule runs `alleleflux-site-filter-sum
 
 ## Statistical Test Results
 
+**Path:** `significance_tests/{test}_{timepoints}-{groups}/`, one gzipped table per MAG (and per group for the within-group tests). One row per tested site; a site that was not tested (too few replicates) is not in the table.
+
+Every test table starts with the site (`contig`, `gene_id`, `position`; the CMH tables also `mag_id`), then `group_analyzed` and `timepoint_analyzed`, then one p-value column per base and test, then the `status_*` label columns, a count column and `notes`. `{base}` below is `A`, `T`, `G` or `C`. The folders `preprocessed_between_groups_*` and `preprocessed_within_groups_*` hold the sites left after preprocessing, the input of the tests.
+
 :::{seealso}
-For detailed information about all statistical tests and score calculation formulas, see [Statistical Tests Reference](statistical_tests.md).
+How the tests work and how they become scores: [Statistical Tests Reference](statistical_tests.md).
 :::
-
-**How Scores Are Calculated:**
-
-For **most tests** (two-sample, LMM, single-sample), the score represents the **percentage of significant sites**:
-
-```text
-Score (%) = (Significant Sites / Total Sites) × 100
-```
-
-For **CMH tests**, the score uses **differential significance** between timepoints (see CMH section below).
 
 ### Where each p-value came from: the status columns
 
@@ -249,43 +263,56 @@ What follows from this:
 
 **Paths:**
 
-- `significance_tests/two_sample_unpaired_{timepoints}-{groups}/{mag}_*.tsv.gz`
-- `significance_tests/two_sample_paired_{timepoints}-{groups}/{mag}_*.tsv.gz`
+- `significance_tests/two_sample_unpaired_{timepoints}-{groups}/{mag}_two_sample_unpaired.tsv.gz`
+- `significance_tests/two_sample_paired_{timepoints}-{groups}/{mag}_two_sample_paired.tsv.gz`
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `contig`, `position` | str, int | Genomic location |
-| `gene_id` | str | Overlapping gene |
-| `tTest_p_value` | float | T-test p-value |
-| `mannwhitneyu_p_value` | float | Mann-Whitney U p-value |
-| `mean_diff` | float | Mean allele frequency difference |
-| `cohen_d` | float | Effect size |
+| `contig`, `gene_id`, `position` | str, str, int | The site (`gene_id` empty between genes) |
+| `group_analyzed`, `timepoint_analyzed` | str | Always empty for these tests (see above) |
+| `{base}_frequency_p_value_tTest` | float | t-test p-value: Welch's t-test (unpaired) or paired t-test (paired) |
+| `{base}_frequency_p_value_MannWhitney` | float | Mann-Whitney U p-value (unpaired table) |
+| `{base}_frequency_p_value_Wilcoxon` | float | Wilcoxon signed-rank p-value (paired table) |
+| `{base}_frequency_p_value_tTest_abs`, `..._MannWhitney_abs` / `..._Wilcoxon_abs` | float | Longitudinal data only: the same tests on the absolute change |
+| `status_tTest`, `status_MannWhitney` / `status_Wilcoxon` (and `_abs` forms on longitudinal data) | str | How each test's p-value was obtained (see the status columns above) |
+| `num_samples_{group}` | int | Unpaired table: values tested in each group |
+| `num_pairs` | int | Paired table: replicates present in both groups |
+| `notes` | str | The bases and tests whose p-value was written by rule |
 
 ### Single-Sample Test
 
-**Path:** `significance_tests/single_sample_{timepoints}-{groups}/{mag}_*.tsv.gz`
+**Path:** `significance_tests/single_sample_{timepoints}-{groups}/{mag}_single_sample_{group}.tsv.gz` (longitudinal data; one table per group)
 
-Tests deviation from reference within each group.
+Tests whether one group's mean change (later minus earlier) differs from zero.
 
-| Column | Description |
-|--------|-------------|
-| `avg_allele_freq_{group}` | Mean allele frequency in group |
-| `tTest_p_value_{group}` | One-sample t-test p-value |
+| Column | Type | Description |
+|--------|------|-------------|
+| `contig`, `gene_id`, `position` | str, str, int | The site |
+| `group_analyzed` | str | The group |
+| `timepoint_analyzed` | str | Always empty |
+| `{base}_frequency_p_value_tTest_{group}` | float | One-sample t-test p-value |
+| `{base}_frequency_p_value_Wilcoxon_{group}` | float | Wilcoxon signed-rank p-value |
+| `status_tTest_{group}`, `status_Wilcoxon_{group}` | str | How each p-value was obtained |
+| `num_samples_{group}` | int | Replicates tested |
+| `notes` | str | The bases and tests whose p-value was written by rule |
 
 ### CMH Test
 
-**Path:** `significance_tests/cmh_{timepoints}-{groups}/{mag}_*.tsv.gz`
+**Path:** `significance_tests/cmh_{timepoints}-{groups}/{mag}_cmh.tsv.gz`
 
-Cochran-Mantel-Haenszel test stratified by replicate/timepoint.
+Cochran-Mantel-Haenszel test of the base counts, stratified by replicate.
+
+Other paths: `significance_tests/cmh_across_time_{timepoints}-{groups}/{mag}_cmh_across_time_{group}.tsv.gz` (longitudinal data; one table per group).
 
 | Column | Description |
 | ------ | ----------- |
-| `p_value_CMH` | CMH test p-value |
-| `num_pairs` | Replicates the test used at this site (see below) |
+| `mag_id`, `contig`, `gene_id`, `position` | The site |
 | `group_analyzed` | The group, for the across-time test; empty for the between-groups test |
 | `timepoint_analyzed` | The timepoint of the row, for the between-groups test on longitudinal data (one row per site and timepoint); empty otherwise |
-| `mode` | `across-time` or `across-group` |
-| Stratum columns | Allele counts per stratum (replicate or timepoint) |
+| `num_pairs` | Replicates the test used at this site (see below) |
+| `p_value_CMH` | CMH test p-value (one per site, not per base) |
+| `status_CMH` | Always `ok`: the CMH test has no rule-filled value |
+| `notes` | Empty unless the test left a note |
 
 **Which replicates count at a site.** A replicate is a pair at a site only when **both** groups have a row for it at that site (for the across-time test: both timepoints). "A row" means a sample of that replicate has the position in its allele-frequency data, that is, it has reads there. A replicate with reads in one group and no row in the other is not a pair. The site is tested only when at least `min_sample_num` pairs remain. Example with replicates 1 to 4 and `min_sample_num` 4: replicate 4 has reads in the treatment group and no row in the control group, so the site has 3 pairs and is not tested. See [Statistical Tests Reference](statistical_tests.md).
 
@@ -301,7 +328,7 @@ A and G occur together in replicates 1 and 3, so both count. T is seen only in r
 
 **CMH Score Calculation (Differential Significance):**
 
-Unlike other tests, CMH scores measure **sites that become significant only at the focus timepoint**:
+On longitudinal data, unlike other tests, the CMH score between groups measures **sites that become significant only at the focus (later) timepoint**. On single-timepoint data, and for CMH across time, the CMH score is the standard share of significant sites:
 
 1. **Identify common sites**: Positions present in results from BOTH timepoints
 2. **Find differential sites**: Sites where `p_value_CMH < threshold` at focus timepoint BUT NOT at the other timepoint
@@ -326,81 +353,113 @@ Score = |Differential| / |S_common| × 100
 
 ### LMM Test
 
-**Path:** `significance_tests/lmm_{timepoints}-{groups}/{mag}_*.tsv.gz`
+**Paths:** `significance_tests/lmm_{timepoints}-{groups}/{mag}_lmm.tsv.gz`; across time (longitudinal data): `significance_tests/lmm_across_time_{timepoints}-{groups}/{mag}_lmm_across_time_{group}.tsv.gz`
 
-Linear mixed-effects model for longitudinal data.
+Linear mixed model with the group (across time: the timepoint) as fixed effect and a random intercept per replicate. Columns are taken from the script; the bundled example runs switch the LMM off.
 
 | Column | Description |
 |--------|-------------|
-| `lmm_p_value` | Fixed-effect p-value |
-| `coefficient` | Estimated effect size |
+| `contig`, `gene_id`, `position` | The site |
+| `group_analyzed` | The group for the across-time model; empty between groups |
+| `timepoint_analyzed` | Always empty |
+| `n_rows_position` | Rows the model was fitted on |
+| `{base}_coef_LMM`, `{base}_p_value_LMM`, `{base}_t_value_LMM (z-score)` | The fixed effect's estimate, p-value and test statistic |
+| `{base}_warnings`, `{base}_n_warnings`, `{base}_converged_LMM` | Fit warnings and whether the fit converged |
+| `{base}_coef_LMM_abs`, `{base}_p_value_LMM_abs`, `{base}_t_value_LMM_abs (z-score)`, `{base}_warnings_abs`, `{base}_n_warnings_abs`, `{base}_converged_LMM_abs` | Longitudinal data, between groups only: the same on the absolute change |
+| `status_LMM` (and `status_LMM_abs`) | How the p-value was obtained |
+| `notes` | Notes from the fits |
+
+`{base}` here is the bare letter: `A_p_value_LMM`, not `A_frequency_...`.
+
+## P-value Summary
+
+**Path:** `p_value_summary/{timepoints}-{groups}/p_value_summary_{test}_{timepoints}-{groups}.tsv` (one per test), plus a run-wide roll-up in `p_value_summary/significant_sites_summary/`
+
+One row per site and test variant: the smallest p-value over the four bases and its Benjamini-Hochberg q-value. dN/dS, baseline presence and the score figures read these tables.
+
+| Column | Description |
+|--------|-------------|
+| `period` | The comparison's `{timepoints}` label |
+| `mag_id`, `contig`, `position`, `gene_id` | The site |
+| `test_type` | The test variant, e.g. `two_sample_paired_tTest`, `single_sample_Wilcoxon`, `CMH`, `LMM_abs` |
+| `group_analyzed`, `timepoint_analyzed` | As in the test table |
+| `min_p_value` | The site's smallest p-value over the four bases |
+| `source_file` | The test table the row came from |
+| `q_value` | Benjamini-Hochberg q-value, corrected within one `test_type`, `group_analyzed` and `timepoint_analyzed` (per MAG when `statistics.fdr_group_by_mag_id` is true) |
+| `p_value_status` | The row's label from the test table's `status_*` column |
+
+The roll-up folder holds `significant_sites_mag_counts_long.tsv`, `significant_sites_mag_cell_stats_long.tsv`, `significant_sites_mag_counts_pivot.tsv` and `significant_sites_sig_sites.tsv`.
 
 ## Score Files
 
 ### MAG-Level Scores
 
-**Path:** `scores/processed/combined/MAG/scores_{test_type}-{timepoints}-{groups}*.tsv`
+**Path:** `scores/processed/combined/MAG/scores_{test_type}-{timepoints}-{groups}-MAGs.tsv`
 
-Evolutionary significance scores per MAG for each statistical test.
+Within-group tests add the group: `scores_single_sample-{timepoints}-{groups}_{group}-MAGs.tsv`. The CMH between-groups table adds the focus timepoint: `scores_cmh-{timepoints}-{groups}-MAGs-{focus}.tsv` (on single data `{focus}` is the timepoint itself). One row per MAG; one set of three columns per test variant (`{test}` = `tTest`, `Wilcoxon`, `tTest_abs`, `MannWhitney`, `LMM`, `CMH`, ...; within-group tables add the group, e.g. `tTest_treatment`).
 
-**Standard Tests (two-sample, LMM, single-sample, etc.):**
+**Standard tables (two-sample, LMM, single-sample, across-time tests, and CMH on single data):**
 
 | Column | Description |
 | ------ | ----------- |
 | `MAG_ID` | MAG identifier |
-| `total_sites_per_group_{test}` | Total genomic positions analyzed |
-| `significant_sites_per_group_{test}` | Number of sites with p < threshold |
+| `domain`, `phylum`, `class`, `order`, `family`, `genus`, `species` | Taxonomy from the GTDB file |
+| `total_sites_per_group_{test}` | Sites tested |
+| `significant_sites_per_group_{test}` | Sites with a p-value below `statistics.p_value_threshold` in at least one base |
 | `score_{test} (%)` | Percentage of significant sites: `(significant/total) × 100` |
-| Taxonomy columns | Domain, phylum, class, order, family, genus, species |
-| `grouped_by` | Grouping level (e.g., "MAG_ID") |
+| `grouped_by` | The grouping level, here `MAG_ID` |
 
-**CMH Scores (special calculation):**
+**CMH between groups, longitudinal data (special calculation):**
 
 | Column | Description |
 | ------ | ----------- |
 | `MAG_ID` | MAG identifier |
-| `focus_timepoint` | Which timepoint was designated as focus (derived state) |
-| `total_sites_per_group_CMH` | Number of common sites across both timepoints |
+| `focus_timepoint` | The focus timepoint: the comparison's `later` timepoint |
 | `significant_sites_per_group_CMH` | Differential significant sites (focus only) |
+| `total_sites_per_group_CMH` | Number of common sites across both timepoints |
 | `score_CMH (%)` | Percentage: `(differential sites / common sites) × 100` |
-| Taxonomy columns | Domain, phylum, class, order, family, genus, species |
-| `grouped_by` | Grouping level |
+| `grouped_by` | `MAG_ID` |
+| `domain` ... `species` | Taxonomy |
+
+**Per-taxon tables:** `scores/processed/combined/{level}/scores_{test_type}-{timepoints}-{groups}-{level}.tsv` for each level in `analysis.taxa_score_levels` (CMH: `...-{level}-{focus}.tsv`). One row per taxon: the taxonomy columns down to `{level}`, the summed `total_sites_per_group_{test}` and `significant_sites_per_group_{test}`, `unique_MAGs` (MAGs in the taxon), `score_{test} (%)` and `grouped_by` (the level).
+
+**Per-MAG intermediate files:** `scores/intermediate/MAG_scores_{timepoints}-{groups}/{mag}_score_{test_type}.tsv` (within-group tests add `_{group}`, CMH adds `_{focus}`): the same row for one MAG, before the MAGs are combined.
 
 **Understanding the scores:**
 
 - **Higher scores** indicate more genomic positions showing evolutionary signatures
 - **Standard tests**: Direct measure of selection strength across the genome
-- **CMH scores**: Measure of timepoint-specific directional changes
+- **CMH scores (longitudinal)**: Measure of timepoint-specific directional changes
 
 ### Gene-Level Scores
 
-**Path:** `scores/processed/gene_scores_{timepoints}-{groups}/{test_type}_gene_scores.tsv.gz`
+**Path:** `scores/processed/gene_scores_{timepoints}-{groups}/{mag}_{test_type}_gene_scores_{kind}.tsv`
 
-Scores aggregated by gene.
+Scores aggregated by gene; written only when `analysis.use_gene_scores` is on. Within-group tests add the group to the name (`{mag}_single_sample_{group}_...`). `{kind}` says how a site inside two overlapping genes is counted: `individual` (the site counts for each gene), `combined` (overlapping genes are kept together as one entry, e.g. `gene_9,gene_10`) and `overlapping` (only those joined entries; a header-only table when no genes overlap).
 
 | Column | Description |
 |--------|-------------|
-| `mag_id`, `gene_id` | Identifiers |
-| `gene_parallelism_score` | Mean parallelism across gene positions |
-| `gene_divergence_score` | Mean divergence across gene positions |
-| `num_significant_positions` | Count of significant sites in gene |
+| `gene_id` | Gene identifier |
+| `total_sites_per_group_{test}` | Sites of the gene tested |
+| `significant_sites_per_group_{test}` | Of those, sites below the significance threshold |
+| `score_{test} (%)` | Percentage of significant sites |
 
 ### Outlier Gene Files
 
 :::{warning}
-**Experimental.** Outlier gene detection (binomial and Poisson tests, `alleleflux-outliers`) was not used or benchmarked in the AlleleFlux publication. It is off by default (`use_outlier_detection: False`); these files are only produced if you opt in.
+**Experimental.** Outlier gene detection (binomial and Poisson tests, `alleleflux-outliers`) was not used or benchmarked in the AlleleFlux publication. It is off by default (`use_outlier_detection: False`); these files are only produced if you opt in. It needs `use_gene_scores: True` as well, because it reads the gene score tables.
 :::
 
-**Path:** `outlier_genes/{timepoints}-{groups}/{test_type}_outlier_genes.tsv.gz`
+**Path:** `outlier_genes/{timepoints}-{groups}/{mag}_{test_type}_outlier_genes.tsv` (within-group tests add the group, e.g. `{mag}_single_sample_{group}_outlier_genes.tsv`; the CMH test adds the focus timepoint, `{mag}_cmh_{timepoint}_outlier_genes.tsv`)
 
-Genes with exceptionally high scores (potential adaptive targets).
+Genes with exceptionally high scores (potential adaptive targets). One row per gene, and for each test variant `{test}` of the table (e.g. `tTest`, `Wilcoxon_abs`):
 
 | Column | Description |
 |--------|-------------|
-| `mag_id`, `gene_id` | Identifiers |
-| `parallelism_score` | Gene-level parallelism score |
-| `outlier_type` | `parallelism`, `divergence`, or `combined` |
-| `z_score` | Standard deviations from MAG mean |
+| `gene_id` | Gene identifier |
+| `mag_score_{test} (%)`, `gene_score_{test} (%)` | Share of significant sites in the whole MAG and in the gene |
+| `total_sites_gene_{test}`, `significant_sites_gene_{test}` | The gene's tested and significant sites |
+| `p_value_binomial_{test}`, `p_value_poisson_{test}` | Chance of at least this many significant sites in the gene if it had its MAG's share |
 
 ## dN/dS Analysis Outputs
 
@@ -710,7 +769,7 @@ Written by the local rules `plot_scores` and `run_report` when `analysis.figures
 
 ## File Format Notes
 
-- Most files are gzip-compressed TSV (`.tsv.gz`)
+- Per-site test tables are gzip-compressed TSV (`.tsv.gz`); the allele-frequency cache and the allele-analysis files are Parquet; most other tables are plain TSV
 - Position numbering is **0-based**
 - Missing values: `NaN` or empty string
 - p-values: [0, 1] range; significant sites typically p < 0.05

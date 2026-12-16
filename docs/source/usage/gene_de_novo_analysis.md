@@ -1,8 +1,39 @@
 # Gene-Level De Novo Accumulation
 
-Which genes collect new alleles faster than the rest of their genome, and faster in one group than in the other, with the cage as the replicate. Switched on with `analysis.use_gene_de_novo: true` (longitudinal data only); one job per comparison, run by `alleleflux-gene-de-novo` right after the allele-frequency step. It builds on the site-level de novo rules of the [Strain Turnover and Baseline Presence guide](strain_turnover_analysis.md), so read that first for the presence rule, the baseline scopes and the strain gate.
+Which genes collect new alleles faster than the rest of their genome, and faster in one group than in the other? Here a *de novo* allele is a letter that turned up at the later timepoint and that no covered baseline sample carried; a letter that was already there at baseline is *standing variation*. Switch this on for longitudinal data when you want a list of genes, not only a list of sites. You get one table per comparison with two tests for every gene of every MAG (metagenome-assembled genome).
 
-## The question in plain words
+Events are counted per *replicate*, the unit of subjects that share a microbiome. On this page the replicate is a cage of mice, so the columns say "cage". The analysis reuses the site-level de novo rules of the [Strain Turnover and Baseline Presence guide](strain_turnover_analysis.md): read that first for the presence rule, the baseline scopes and the strain gate.
+
+## Switch it on
+
+```yaml
+analysis:
+  data_type: "longitudinal"     # longitudinal data only
+  use_gene_de_novo: true
+  use_pairwise_ani: true        # the default strain gate (carrier) reads the strain-turnover tables,
+  use_strain_turnover: true     # so switch these two on, or set baseline_presence.strain_gate: none
+```
+
+The workflow then runs `alleleflux-gene-de-novo` once per comparison, right after the allele-frequency step. Every other setting has a default: see [All settings](#all-settings).
+
+The default baseline scope, `cohort`, reads a `collection_date` column in the metadata; see [Which samples are the baseline](strain_turnover_analysis.md#which-samples-are-the-baseline-baseline_scope).
+
+## What you get
+
+All files are in `gene_de_novo/{comparison}/`:
+
+| File | One row per | Read it for |
+|---|---|---|
+| `gene_de_novo_tests_{comparison}.tsv` | MAG × gene | the two tests: start here |
+| `{mag}_gene_de_novo_events.tsv` | candidate rise (cage, position, letter) | the verdict on each new allele, in `origin` |
+| `{mag}_gene_de_novo_genes.tsv` | gene × cage | the events and readable bases of each gene in each cage |
+| `{mag}_gene_de_novo_cages.tsv` | cage | the cage's events and readable bases over the whole genome |
+
+Every column is listed in [Outputs](../reference/outputs.md#gene-level-de-novo-accumulation).
+
+## How to read the result
+
+### What the two tests ask
 
 Every cage keeps a diary of the new letters that appeared in a genome between the two timepoints of a comparison. Each entry is filed under the gene it landed in. Two questions are then asked of every gene:
 
@@ -11,7 +42,77 @@ Every cage keeps a diary of the new letters that appeared in a genome between th
 
 The cage is the replicate throughout: mice in a cage share a microbiome, so two mice of one cage carrying the same new allele are one observation, not two.
 
-## What counts as an event
+What counts as an event, and how the tests compute their p-values: see [Details](#details).
+
+### The columns to look at
+
+In the tests table, `{g}` stands for a group name (`n_de_novo_treatment`), and `{a}_vs_{b}` for the two groups of the comparison (`rate_ratio_treatment_vs_control`).
+
+| Column | What it tells you |
+|---|---|
+| `n_de_novo_{g}` | the counted new alleles in the gene, over group `{g}`'s cages: the number both tests use |
+| `expected_{g}` | how many the gene would get at its genome's rate: Test A's fair share |
+| `p_value_exact_vs_genome_{g}`, `q_value_exact_vs_genome_{g}` | Test A, the result: more events than the gene's share? |
+| `rate_ratio_{a}_vs_{b}` | Test B's direction: above 1 means group `a` collected events faster per readable base |
+| `p_value_exact_between`, `q_value_exact_between` | Test B, the result: faster in one group than in the other? |
+| `n_cages_hit_{g}`, `max_events_one_cage_{g}` | how many cages share the events, and the largest pile in one cage |
+| `note_{g}`, `note_between` | why a test has no p-value or no q-value ([the note words](#what-the-note-words-mean)) |
+
+### A worked example
+
+One gene, eight cages per group, both groups holding the same share of the gene's readable bases. Made-up numbers:
+
+| column | value | reading |
+|---|---|---|
+| `n_de_novo_treatment` | 6 | six counted new alleles in the treatment cages |
+| `expected_treatment` | 0.9 | at its genome's rate, the gene was due 0.9 |
+| `p_value_exact_vs_genome_treatment` | 0.00034 | Test A: six where 0.9 were due is rare by chance |
+| `n_de_novo_control` | 0 | no new allele in the control cages |
+| `rate_ratio_treatment_vs_control` | inf | every event is in treatment |
+| `p_value_exact_between` | 0.031 | Test B: six against none, at equal shares |
+| `n_cages_hit_treatment`, `max_events_one_cage_treatment` | 6, 1 | six cages, one event each: no single cage carries the gene |
+
+Both exact p-values are small, and the events are spread over six cages. Now read the two `q_value_exact_*` columns: the q-value decides a call, because thousands of genes are tested. If `q_value_exact_between` is blank and `note_between` reads `out_of_reach`, the gene was left out of Test B's correction.
+
+### Which p-value to read
+
+| Column | Role | Trust it when |
+|---|---|---|
+| `p_value_exact_*`, `q_value_exact_*` | **the result** | always. It is exact for any count, however small. It assumes each event is an independent draw |
+| `p_value_f_*`, `q_value_f_*` | second opinion | a gene has many events and the cages may differ. It is the only one that asks whether the cages agree |
+| `p_value_chi2_*`, `q_value_chi2_*` | the same second opinion on the bolder curve | many cages |
+
+Reading rule:
+
+* **Exact small and F small:** the strongest result.
+* **Exact small and F not:** look at `n_cages_hit_{g}` (cages with at least one of the gene's events) and `max_events_one_cage_{g}` (the largest pile in one cage). One loud cage may be carrying the gene. `events_per_cage_{g}` lists the piles themselves with their cage names, largest first: twenty events reading `c3:10, c1:3, c5:2, c7:2, c8:2, c2:1` lean on one cage, twenty reading `c1:4, c2:3, c3:3, c5:3, c6:3, c7:2, c8:2` do not, and the exact p-value is the same for both. A cage that leads the list in gene after gene of one genome runs hot across that genome.
+* **The exact column is the result on every dataset.** Never pick the column by which one gives more calls.
+
+Example: 15 cages per group, ten events in treatment, none in control.
+
+| pattern | cages hit | largest pile | exact | `chi2` | `f` | flag |
+|---|---|---|---|---|---|---|
+| ten events in ten different cages | 10 | 1 | 0.0020 | 0.0002 | 0.0009 | (blank) |
+| ten events in one cage | 1 | 10 | 0.0020 | 0.096 | 0.107 | `clump_discounted` |
+
+The exact p-value is the same in both rows: it counts events and cannot see which cage they came from. The second opinions and the two count columns can.
+
+The `clump_flag_*` column is blank when no cage holds 2 or more of a gene's events. Otherwise it reads `clump_no_discount` or `clump_discounted`; see [The clump flag](#the-clump-flag).
+
+### What the note words mean
+
+| `note_*` word | What happened |
+|---|---|
+| (blank) | the test ran |
+| `below_cage_floor` | fewer than `quality_control.min_sample_num` of the group's cages entered the gene (Test B: of either group), so nothing was tested |
+| `no_events` | Test B: no event in either group, so there is nothing to compare |
+| `no_exposure` | the expectation is zero, so there is nothing to compare against |
+| `no_residual_df` | Test B with one cage per group: no replicate, no verdict |
+| `out_of_reach` | Test B: too few events to beat the bar; the p-values are kept and the q-values are blank ([why](#which-genes-count-in-the-correction)) |
+
+## Details
+
+### What counts as an event
 
 1. **Candidates** are the letters whose cage-average share went up between the two timepoints, read from the pipeline's mean-change table (`allele_freq.py`, mice sampled at both timepoints, after the zero-difference filter). Nothing else can become an event.
 2. Each candidate is judged **per cage** with the site-level rules, reused as they are: a later-timepoint mouse of the cage must carry the letter by the presence rule (otherwise `not_present_later`); the letter must be absent from every covered baseline sample under `baseline_scope` (`standing_variation` when present, `de_novo_below_detection` when a whisper of it was there, `baseline_not_covered` when no baseline sample was deep enough); de novo alleles within `cluster_window_bp` of one another **in the same cage** form a block (`block_event`: one imported or recombined chunk, never independent mutations; the window never spans two cages); under `strain_gate: carrier` the cage's carriers are looked up in the strain-turnover table (`new_strain` when more than half of them changed strain, `strain_undetermined` when fewer than `min_determined_carriers` have a verdict).
@@ -34,11 +135,11 @@ Why the second number is worth reading: each baseline sample that is searched is
 
 Under `baseline_scope: cohort` the baseline samples are the same witnesses the site-level analysis reads: the workflow builds their allele-frequency caches (a zero-row cache for a genome with no QC-passing sample at a witness timepoint) and passes this command the same witness lists; see [What `cohort` builds](strain_turnover_analysis.md#which-samples-are-the-baseline-baseline_scope). When the run names its pre-treatment timepoints (`analysis.baseline_presence.pre_treatment_timepoints`), a rise whose carrying witnesses were all sampled after treatment began reads `first_seen_after_treatment_began` in the `origin` column instead of `standing_variation`; see [Three labels](strain_turnover_analysis.md#three-labels-pre_treatment_timepoints). That label is reported only. It is never an event, so the gene counts, the cage counts and both tests are identical with and without the list.
 
-## The denominator: readable bases, never gene length
+### The denominator: readable bases, never gene length
 
 A gene read over 300 of its 1,200 bases was searched over 300. A base is readable in a cage when some mouse of the cage that was sampled at both timepoints has at least `min_cov` reads there at **both** timepoints (the same `min_cov` as the presence rule). The per-gene and genome-wide readable base counts are the denominators of both tests. A cage made only of mice sampled once was never searched and contributes nothing, rather than "zero mutations in N bases". `min_gene_covered_fraction` (default 0.0) lets a thin reading of a gene keep that cage out of the gene's test; the covered fraction is reported either way.
 
-## The two tests
+### How the two tests work
 
 Each test reports **three p-values**, each with its own q-value. **The exact one is the result.** The other two (`chi2` and `f`) are second opinions that ask one extra thing: do the cages agree with one another? [Which p-value to read](#which-p-value-to-read) says how to use the three together.
 
@@ -91,29 +192,6 @@ One gene under the three calculators (Test A, three cages, `o = [3, 0, 1]`, `e =
 
 A gene is tested in a group only when at least `quality_control.min_sample_num` of that group's cages entered it (Test B: both groups); below that the note reads `below_cage_floor`. Test B with one cage per group gives no p-value of any kind (`no_residual_df`): no replicate, no verdict.
 
-## Which p-value to read
-
-| Column | Role | Trust it when |
-|---|---|---|
-| `p_value_exact_*`, `q_value_exact_*` | **the result** | always. It is exact for any count, however small. It assumes each event is an independent draw |
-| `p_value_f_*`, `q_value_f_*` | second opinion | a gene has many events and the cages may differ. It is the only one that asks whether the cages agree |
-| `p_value_chi2_*`, `q_value_chi2_*` | the same second opinion on the bolder curve | many cages |
-
-Reading rule:
-
-* **Exact small and F small:** the strongest result.
-* **Exact small and F not:** look at `n_cages_hit_{g}` (cages with at least one of the gene's events) and `max_events_one_cage_{g}` (the largest pile in one cage). One loud cage may be carrying the gene. `events_per_cage_{g}` lists the piles themselves with their cage names, largest first: twenty events reading `c3:10, c1:3, c5:2, c7:2, c8:2, c2:1` lean on one cage, twenty reading `c1:4, c2:3, c3:3, c5:3, c6:3, c7:2, c8:2` do not, and the exact p-value is the same for both. A cage that leads the list in gene after gene of one genome runs hot across that genome.
-* **The exact column is the result on every dataset.** Never pick the column by which one gives more calls.
-
-Example: 15 cages per group, ten events in treatment, none in control.
-
-| pattern | cages hit | largest pile | exact | `chi2` | `f` | flag |
-|---|---|---|---|---|---|---|
-| ten events in ten different cages | 10 | 1 | 0.0020 | 0.0002 | 0.0009 | (blank) |
-| ten events in one cage | 1 | 10 | 0.0020 | 0.096 | 0.107 | `clump_discounted` |
-
-The exact p-value is the same in both rows: it counts events and cannot see which cage they came from. The second opinions and the two count columns can.
-
 ### The clump flag
 
 A clump is a cage that holds 2 or more of a gene's events. `clump_flag_{g}` (Test A: that group's cages, read with `dispersion_{g}`) and `clump_flag_between` (Test B: a clump in either group, read with `dispersion_between`) put the count and the discount in one word, so a reader can decide whether the second opinions matter on a row.
@@ -142,7 +220,7 @@ With equal groups the discount cannot see a pair at all. With unequal groups the
 * **Test A treats the expected count as known**, although it is built from the cages' own genome-wide counts.
 * **Test B assumes that the cages of a group collect events at the same rate.** It splits a gene's events between the groups by readable bases alone. When a few cages of one group run hot across a whole genome, that group collects more events in every gene of that genome, and on a dense table a gene with many events shows the tilt although nothing about the gene differs ([numbers below](#how-the-tests-were-checked)). The clump flag does not tell the two apart on such a gene: seven events dropped at random on a group of 8 cages put two in the same cage 98 times in 100, hot cage or not. Check a called gene against its own genome instead. `expected_{a}` and `expected_{b}` are what each group's cages would give the gene from their own genome-wide counts. Five events all in group b where the expected counts read 0.22 against 0.21 stand out from the genome (by that split, five of five in b has a chance of 0.49⁵ = 0.028). Where they read 0.1 against 0.4 the gene mostly repeats its genome (0.8⁵ = 0.33).
 
-## Which genes count in the correction
+### Which genes count in the correction
 
 Every p-value column gets a Benjamini-Hochberg q-value, per MAG when `statistics.fdr_group_by_mag_id` is true, otherwise over every gene of the comparison across all its MAGs. What differs between the two tests is which genes are corrected over.
 
@@ -186,7 +264,7 @@ How to read it:
 * **The three between-group q columns share the one family**, so the same genes are compared under three calculators.
 * **How many events a gene needs.** With exactly equal shares, at least six in total before it can be in the family at 0.05: five against none reads 0.0625, six against none 0.031. With any difference in the shares five can be enough, because the best case then counts one split only: 0.0303 at a share of 50.3 %. With clearly unequal shares it drops further: five events all in a group that holds 37 % of the bases read 0.0069. Whether such a gene ends up in the family still depends on K.
 
-## How the tests were checked
+### How the tests were checked
 
 Both tests were run on made-up counts in which no gene is special: 40,000 genes in 20 genomes per comparison, 0.3 to 10 events per cage and genome, cages with equal or unequal rates, 2,000 simulated comparisons per scenario (500 in the scenarios with a planted gene, which measure power). In the unequal scenarios every cage's rate in every genome is multiplied by its own random factor (mean 1, standard deviation 1), so cages differ a lot while the two groups stay alike on average. Test B was also run at 30, 50 and 100 events per cage and genome, because below that its family is almost always empty. Of those twelve denser scenarios ten are in the table; the two at 100 events with 16 against 12 cages were not run to the end. The grid, the random seed and the pass rule were fixed before each run. The promise on trial: at most 5 percent of comparisons with any gene at q < 0.05. The scripts are `notebooks/gene_test_null_simulation.py` (Test A; 8 or 16 cages) and `notebooks/gene_test_between_groups_simulation.py` (Test B; 8 against 8 and 16 against 12 cages); each writes its results table beside it.
 
@@ -206,17 +284,13 @@ Share of comparisons with at least one false call:
 * **An exact calculation with no random draw, for small families.** For a family of a few genes every possible split of every gene's events can be listed, and the chance that the correction calls any gene added up, with no sampling noise. Over a grid of made-up families (1 to 6 genes, 5 to 20 events per gene, group a holding 50 %, 50.3 % or 16 / 28 of the readable bases), 86 of 108 can be a family at all, and the largest chance of a false call among them is 4.87 %. The table is `notebooks/gene_test_between_groups_exact_families_results.tsv` (the script's `--exact-families-only`). It covers what it assumes, that every event lands in a group by that group's share of the readable bases: unequal cages are outside it.
 * **Bursts break the exact tests.** In the burst scenarios every arrival puts 1 + Poisson(1) events into the same gene and cage (about two arrivals in three bring two or more). That is a deliberately harsh setting: every event may be part of a clump. The pass above means "safe when events are independent", not "safe with clumps". How clumped a real table is can be read from the table itself: count the rows whose `clump_flag` is not blank. The `f` column holds for Test A; for Test B it only softens the damage.
 * **Power.** Test A: a gene that mutated 100 times faster than its genome was called by the exact column in 80 % of comparisons when it collected about six events (16 cages), in 34 % at about three (8 cages), and in 2 % when it collected fewer than one. The `f` column called it in 18 %, 0 % and 0 %. Test B: a gene that mutated 100 times faster in one group, at 10 events per cage and genome, was called by the exact column in 44 % of comparisons at 16 against 12 cages and in 8 % at 8 against 8; by the `f` column in 62 % and 16 %. At 1 event per cage and genome the exact column never called the planted gene, in any of the six scenarios: the family was empty in 99 to 100 % of those comparisons.
-* **Why the exact p-value is the result all the same.** An earlier version of Test B used the `f` p-value with a family found from its own best case. On the same no-signal counts it made a false call in 8.0 and 9.5 % of comparisons in the two largest scenarios (the table's `f_own_family` columns). At small counts a curve lookup reads far below the exact probability: five events all in one group with equal shares are exact 0.0625, and 0.0136 on the F curve with 28 spare cages.
+* **Why the exact p-value is the result all the same.** A variant of Test B that used the `f` p-value, with a family found from its own best case, was run on the same no-signal counts. It made a false call in 8.0 and 9.5 % of comparisons in the two largest scenarios (the table's `f_own_family` columns). At small counts a curve lookup reads far below the exact probability: five events all in one group with equal shares are exact 0.0625, and 0.0136 on the F curve with 28 spare cages.
 
-## Worked cage
+### A worked cage
 
 Cage A (treatment) has mice m1 and m2 at both timepoints. Position 150 of gene g1: every baseline sample reads 40 A and no T; m1's later sample reads 20 A and 20 T. The mean-change table says T rose in cage A, so (cage A, 150, T) is a candidate. m1 carries T later; no covered baseline sample has it; no other de novo allele within 1,000 bp in cage A; m1 kept its strain. One `de_novo` event, filed under g1. Cage A read all 300 bases of g1 and 1,000 bases of the genome, and caught one event in all: g1's fair share is 1 × 300 / 1000 = 0.3, observed 1. Now take one such event in each of two treatment cages and none in two control cages. Test A for treatment: 2 events where 0.6 were due, exact p = 0.12. Test B: 4 cages, `df_resid_between` 2, rate ratio infinite, exact p = 0.5 (`f` 0.24). Two events cannot say much whatever the split, and at a significance level of 0.05 the gene is `out_of_reach`.
 
-## Outputs
-
-See [Outputs](../reference/outputs.md#gene-level-de-novo-accumulation): one tests table per comparison (one row per MAG × gene) and, per MAG, the events, the gene × cage table and the cage totals.
-
-## Running by hand
+### Running by hand
 
 ```bash
 alleleflux-gene-de-novo \
@@ -232,7 +306,7 @@ alleleflux-gene-de-novo \
   --min_cages 4 --significance_level 0.05 --cpus 8
 ```
 
-## In the workflow
+### All settings
 
 ```yaml
 analysis:
@@ -250,4 +324,11 @@ analysis:
     strain_gate: "carrier"    # needs use_strain_turnover (and use_pairwise_ani); or none
 ```
 
-The rule reads the comparison's mean-change tables and cache files, the sample sheet, the gene file, the reference and the MAG mapping, plus the strain-turnover tables under the carrier gate. `strain_gate: group` or `both` stops the run at parse time: a cage has no across-cage vote. Under `allele_analysis_only` no gene de novo job is made, like every other downstream analysis. A permuted (null) run switches the analysis off together with dN/dS, baseline presence, pairwise ANI and strain turnover (logged at startup): it reads the sample sheet's own labels, not the permuted sheet, and its carrier gate needs the turnover tables a null run does not make. The synonymous / nonsynonymous split of the events is deferred: computed against the assembly's codon it would be wrong at every fixed difference between the population and an unrelated reference genome, so it will be added against the baseline codon, the way the dN/dS step reconstructs its ancestral sequence.
+### How the step runs in the workflow
+
+The rule reads the comparison's mean-change tables and cache files, the sample sheet, the gene file, the reference and the MAG mapping, plus the strain-turnover tables under the carrier gate.
+
+* `strain_gate: group` or `both` stops the run at parse time: a cage has no across-cage vote.
+* Under `allele_analysis_only` no gene de novo job is made, like every other downstream analysis.
+* A permuted (null) run switches the analysis off together with dN/dS, baseline presence, pairwise ANI and strain turnover (logged at startup): it reads the sample sheet's own labels, not the permuted sheet, and its carrier gate needs the turnover tables a null run does not make.
+* The synonymous / nonsynonymous split of the events is deferred: computed against the assembly's codon it would be wrong at every fixed difference between the population and an unrelated reference genome, so it will be added against the baseline codon, the way the dN/dS step reconstructs its ancestral sequence.

@@ -1,6 +1,6 @@
 # FAQ & Troubleshooting
 
-Frequently asked questions and solutions to common issues when using AlleleFlux.
+This page answers common questions about AlleleFlux and helps you fix common problems. Use the table of contents to find your question. Questions come first; [Troubleshooting](#troubleshooting) covers installation and run errors; formulas are in [Details](#details).
 
 ---
 
@@ -13,9 +13,9 @@ AlleleFlux is an open-source bioinformatics toolkit for analyzing allele frequen
 - **Parallelism and divergence scores** across MAGs, genes, and taxa
 - **Multiple statistical tests** (t-tests, Mann-Whitney, LMM, CMH)
 - **dN/dS ratios** using the Nei-Gojobori (1986) method with path averaging
-- **Outlier gene detection** to pinpoint adaptive candidates
+- **Outlier gene detection** to pinpoint adaptive candidates (experimental, off by default)
 
-The workflow is implemented as a two-step Snakemake pipeline: Step 1 profiles samples and performs QC, while Step 2 runs statistical analyses and scoring.
+The workflow is one Snakemake pipeline in two stages: stage 1 profiles the samples and runs quality control; stage 2 runs the statistical tests and the scoring.
 
 ### What types of data does AlleleFlux work with?
 
@@ -38,12 +38,15 @@ The `data_type` setting in your configuration controls which analyses are availa
 
 | Feature | `single` | `longitudinal` |
 |---------|----------|-----------------|
-| Timepoints | One per subject | Multiple per subject |
-| Paired tests | Not available | Paired t-test, Wilcoxon signed-rank |
-| CMH test | Not available | Available (stratified by replicate) |
-| LMM | Not available | Available (random effects for subjects) |
-| dN/dS | Not applicable | Compares ancestral vs. derived timepoints |
-| Focus timepoint | Not applicable | Required -- determines evolutionary direction |
+| Timepoints | One per subject | Two or more per subject |
+| What is compared | Allele frequencies of the two groups | Each replicate's change from the earlier to the later timepoint |
+| Two-sample unpaired and paired tests | Yes (paired = the two groups matched by replicate) | Yes, plus `_abs` versions on the size of the change |
+| CMH test between the groups | Yes (stratified by replicate) | Yes, once per timepoint |
+| LMM between the groups | Yes (random effect per replicate) | Yes |
+| Tests inside one group (single-sample, LMM and CMH across time) | No | Yes |
+| Scores | Divergence | Divergence and parallelism |
+| dN/dS | No | Yes: earlier sample = ancestral, later = derived |
+| Output folder | `single_timepoint/` | `longitudinal/` |
 
 Set `data_type: single` for cross-sectional studies where each subject is sampled once. Set `data_type: longitudinal` for time-series studies where the same subjects are sampled at multiple timepoints.
 
@@ -71,7 +74,7 @@ AlleleFlux supports MAGs from any assembler (MEGAHIT, metaSPAdes, etc.) as long 
 
 ### How many samples or replicates do I need?
 
-A minimum of **4 samples per group** is required by default (configurable via `quality_control.min_sample_num`). More replicates improve statistical power:
+By default a MAG needs at least **4 replicates per group** to be tested (`quality_control.min_sample_num`, which must be 2 or more). More replicates improve statistical power:
 
 | Replicates per Group | Power Level | Notes |
 |----------------------|-------------|-------|
@@ -79,10 +82,10 @@ A minimum of **4 samples per group** is required by default (configurable via `q
 | 8-12 | Good | Recommended for most studies |
 | >12 | Excellent | Detects subtle allele frequency shifts |
 
-For **longitudinal studies**, each replicate/subject must have samples at all analyzed timepoints. For **CMH tests**, stratification by replicate requires at least 2-3 replicates per group.
+For **longitudinal studies**, a subject counts only when it has a sample passing QC at both timepoints of a comparison. For **paired tests and CMH**, a replicate counts only when it appears in both groups (CMH: with reads in both groups at the site).
 
 :::{tip}
-If you have fewer than 4 samples per group, lower `min_sample_num` in the config -- but be aware that statistical power will be reduced and false positives may increase.
+If you have fewer than 4 replicates per group, lower `min_sample_num` in the config (2 is the smallest value the run accepts), but be aware that statistical power will be reduced and false positives may increase.
 :::
 
 ---
@@ -91,13 +94,13 @@ If you have fewer than 4 samples per group, lower `min_sample_num` in the config
 
 ### What statistical test should I use for my study design?
 
-The choice depends on your experimental design. Use the decision flowchart in the [Statistical Tests Reference](statistical_tests.md#choosing-the-right-test):
+The choice depends on your experimental design. See [Choose tests for your design](statistical_tests.md#choose-tests-for-your-design) in the Statistical Tests Reference:
 
 | Study Design | Recommended Tests |
 |--------------|-------------------|
 | Cross-sectional, independent groups | Two-Sample Unpaired |
-| Longitudinal, same subjects over time | Two-Sample Paired + LMM + CMH |
-| Longitudinal, want to control for subject variation | LMM (best for repeated measures) |
+| Longitudinal, independent replicates per group | Two-Sample Unpaired + CMH |
+| Replicates shared by both groups (for example cages) | Two-Sample Paired + LMM |
 | Longitudinal, want directional change detection | CMH (differential significance) |
 | Within-group temporal changes | Single-Sample, LMM Across Time, CMH Across Time |
 
@@ -115,7 +118,7 @@ Switch `use_lmm` off when each replicate belongs to one group only: see [When th
 Genes significant across multiple tests are the most robust candidates for selection.
 
 :::{seealso}
-[Statistical Tests Reference](statistical_tests.md) for detailed descriptions of each test and the decision flowchart.
+[Statistical Tests Reference](statistical_tests.md) for detailed descriptions of each test.
 :::
 
 ### What do parallelism and divergence scores mean?
@@ -130,24 +133,7 @@ Both scores are expressed as percentages (0-100%) and are calculated at MAG, gen
 
 ### How is the CMH score different from other scores?
 
-Most test scores use the simple formula:
-
-```text
-Score (%) = (Significant Sites / Total Sites) x 100
-```
-
-The CMH score instead uses **differential significance**:
-
-```text
-Score (%) = (Sites significant at focus timepoint BUT NOT at the other timepoint)
-            / (Total sites present in BOTH timepoints) x 100
-```
-
-This captures **directional change** -- sites where allele frequencies became significantly different over time -- rather than just overall significance. A high CMH score means many sites gained significance specifically at the focus (later) timepoint, indicating active evolutionary change.
-
-:::{seealso}
-[Statistical Tests Reference -- CMH Score Calculation](statistical_tests.md#for-cmh-between-group) for the full mathematical formula.
-:::
+Most scores are the share of a MAG's tested sites that are significant. The CMH score between groups on longitudinal data instead counts the sites that became significant at the later timepoint only. How it is calculated: see [Details](#how-the-cmh-score-is-calculated).
 
 ### What does the focus timepoint mean?
 
@@ -158,14 +144,15 @@ The **focus timepoint** represents the **derived** or **later** state in evoluti
 - **How it is set**: the later timepoint of each `timepoints_combinations` entry (`later:`) is the focus; there is no separate key.
 
 ```yaml
-timepoints_combinations:
-  - earlier: pre
-    later: post  # "post" is the derived state
-  - earlier: day0
-    later: day30  # "day30" is the endpoint
+analysis:
+  timepoints_combinations:
+    - earlier: pre
+      later: post  # "post" is the derived state
+    - earlier: day0
+      later: day30  # "day30" is the endpoint
 ```
 
-If not specified, AlleleFlux defaults to the second timepoint in the list.
+Both keys are required in every longitudinal entry.
 
 :::{seealso}
 [Configuration Reference -- Focus Timepoint](configuration.md#analysis) for detailed configuration examples.
@@ -173,18 +160,7 @@ If not specified, AlleleFlux defaults to the second timepoint in the list.
 
 ### How is dN/dS calculated?
 
-AlleleFlux uses the **Nei-Gojobori (1986) method** with **path averaging**:
-
-1. **Potential sites**: For each codon, calculate expected synonymous (S) and non-synonymous (N) sites based on the genetic code
-2. **Observed changes**: At statistically significant positions, compare ancestral and derived codons
-3. **Path averaging**: When multiple positions change in a codon (k=2 or k=3), enumerate all mutational pathways and average the S/NS classification
-4. **Ratios**: Calculate `pS = observed_S / potential_S`, `pN = observed_N / potential_N`, then `dN/dS = pN / pS`
-
-**NaN values** occur when `pS = 0` (no synonymous substitutions observed), which is common for short genes or closely related timepoints.
-
-:::{seealso}
-[dN/dS Analysis Guide](../usage/dnds_analysis.md) for the full methodology, usage examples, and interpretation guide.
-:::
+With the Nei-Gojobori (1986) method and path averaging, at the significant sites, comparing each subject's earlier and later sample. The steps: see [Details](#how-dnds-is-calculated). The full method: [dN/dS Analysis Guide](../usage/dnds_analysis.md).
 
 ### Can I run only part of the pipeline?
 
@@ -310,8 +286,8 @@ Key output locations under `{root_dir}/{data_type}/`:
 | Result | Path |
 |--------|------|
 | **MAG-level scores** | `scores/processed/combined/MAG/scores_{test}-{timepoints}-{groups}*.tsv` |
-| **Gene-level scores** | `scores/processed/gene_scores_{timepoints}-{groups}/{test}_gene_scores.tsv.gz` |
-| **Outlier genes** | `outlier_genes/{timepoints}-{groups}/{test}_outlier_genes.tsv.gz` |
+| **Gene-level scores** | `scores/processed/gene_scores_{timepoints}-{groups}/{mag}_{test}_gene_scores_individual.tsv` (with `use_gene_scores: true`) |
+| **Outlier genes** | `outlier_genes/{timepoints}-{groups}/{mag}_{test}_outlier_genes.tsv` (experimental, off by default) |
 | **Statistical test results** | `significance_tests/{test}_{timepoints}-{groups}/{mag}_*.tsv.gz` |
 | **Eligibility tables** | `eligibility_table_{timepoints}-{groups}.tsv` |
 | **QC metrics** | `QC/QC_{timepoint}/{mag}_QC.tsv` (one folder per single timepoint) |
@@ -380,10 +356,10 @@ snakemake --version
 conda install -c conda-forge -c bioconda 'snakemake>=8.0.0'
 ```
 
-Snakemake 8.x uses a plugin-based executor system. For cluster execution, also install:
+Snakemake 8.x uses a plugin-based executor system. AlleleFlux installs the two executor plugins its SLURM profiles use: `snakemake-executor-plugin-slurm` (preferred profile `slurm_profile_native/`) and `snakemake-executor-plugin-cluster-generic` (fallback profile `slurm_profile/`). If one is missing from your environment, install it:
 
 ```bash
-conda install -c conda-forge snakemake-executor-plugin-cluster-generic
+conda install -c conda-forge -c bioconda snakemake-executor-plugin-slurm snakemake-executor-plugin-cluster-generic
 ```
 
 :::{seealso}
@@ -417,7 +393,8 @@ alleleflux run --config config.yml --threads 16
 Or directly with Snakemake:
 
 ```bash
-snakemake -s step1.smk --configfile config.yml --unlock
+snakemake --snakefile $(python -c "from alleleflux.workflow import get_snakefile; print(get_snakefile())") \
+    --configfile config.yml --unlock
 ```
 
 #### "No MAGs eligible" for a test
@@ -565,11 +542,11 @@ Missing input files for rule ...:
 3. **Check log files** for warnings:
 
    ```bash
-   # Snakemake logs
-   ls output/longitudinal/.snakemake/log/
+   # Snakemake logs (in the working directory of the run)
+   ls .snakemake/log/
 
-   # Or check stderr of specific rules
-   grep -r "WARNING\|ERROR" output/longitudinal/.snakemake/log/
+   # Or search them for warnings and errors
+   grep -r "WARNING\|ERROR" .snakemake/log/
    ```
 
 ---
@@ -606,23 +583,22 @@ resources:
 
 #### Using SLURM profiles for HPC
 
-For cluster environments, use a Snakemake SLURM profile:
+For cluster environments, use one of the SLURM profiles shipped with AlleleFlux. The native profile is preferred:
 
 ```bash
-# Create a SLURM profile
-mkdir -p ~/.config/snakemake/slurm
-
-# Run with the profile
-alleleflux run --config config.yml -- --profile slurm
+# Copy the native SLURM profile and run with it
+cp -r $(python -c "import alleleflux; print(alleleflux.__path__[0])")/smk_workflow/slurm_profile_native ./
+alleleflux run --config config.yml --profile ./slurm_profile_native
 ```
 
-Or use the cluster-generic executor plugin:
+The cluster-generic profile is the fallback. Its `sbatch` command passes each job's `{threads}`, `{resources.mem_mb}` and `{resources.time}`:
 
 ```bash
-alleleflux run --config config.yml -- \
-    --executor cluster-generic \
-    --cluster-generic-submit-cmd "sbatch --mem={resources.mem_per_job} --cpus-per-task={threads} --time={resources.time}"
+cp -r $(python -c "import alleleflux; print(alleleflux.__path__[0])")/smk_workflow/slurm_profile ./
+alleleflux run --config config.yml --profile ./slurm_profile
 ```
+
+See [SLURM Profile Setup](../usage/running_workflow.md#slurm-profile-setup) for what each profile sets.
 
 ---
 
@@ -680,6 +656,38 @@ column -t -s $'\t' output/longitudinal/eligibility_table_*.tsv | head -20
 - Ensure all BAM files were aligned to the **same** combined reference FASTA specified in `input.fasta_path`
 - If BAMs were aligned to different references, re-align to the combined reference
 - Verify with: `samtools view -H sample.bam | grep "^@SQ" | head` and compare contig names to your reference FASTA
+
+---
+
+## Details
+
+### How the CMH score is calculated
+
+Most test scores use the simple formula:
+
+```text
+Score (%) = (Significant Sites / Total Sites) x 100
+```
+
+The CMH score between groups on longitudinal data instead uses **differential significance**:
+
+```text
+Score (%) = (Sites significant at the later (focus) timepoint BUT NOT at the earlier one)
+            / (Sites tested at BOTH timepoints) x 100
+```
+
+This captures **directional change**: sites where allele frequencies became significantly different over time, rather than overall significance. A high CMH score means many sites gained significance at the later timepoint. On single-timepoint data the CMH score uses the simple formula. The full formula: [CMH score on longitudinal data, step by step](statistical_tests.md#cmh-score-on-longitudinal-data-step-by-step).
+
+### How dN/dS is calculated
+
+AlleleFlux uses the **Nei-Gojobori (1986) method** with **path averaging**:
+
+1. **Potential sites**: For each codon, calculate expected synonymous (S) and non-synonymous (N) sites based on the genetic code
+2. **Observed changes**: At statistically significant positions, compare ancestral and derived codons
+3. **Path averaging**: When multiple positions change in a codon (k=2 or k=3), enumerate all mutational pathways and average the S/NS classification
+4. **Ratios**: Calculate `pS = observed_S / potential_S`, `pN = observed_N / potential_N`, then `dN/dS = pN / pS`
+
+**Empty ratios** occur when `pS = 0` (no synonymous substitution observed), which is common for short genes or closely related timepoints.
 
 ---
 

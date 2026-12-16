@@ -32,65 +32,66 @@ filtering happens in Stage 2.
 
 ### What "group-independent" means
 
-Different group combinations (e.g. `1D_AL` vs `2D_AL`) compare different pairs of groups,
-but they draw from the same underlying sample data. A mouse in group `1D` has identical
-allele frequencies whether it will be compared to `AL` or to `2D`. The per-sample frequency
-values are properties of the sample, not of which comparison it participates in.
+Different group combinations (e.g. `treatment_control` vs `drug_control`) compare different
+pairs of groups, but they draw from the same underlying sample data. A mouse in group
+`control` has identical allele frequencies whether it will be compared to `treatment` or to
+`drug`. The per-sample frequency values are properties of the sample, not of which
+comparison it participates in.
 
 **What varies per group combination is which rows you use**, not what the rows contain.
 The cache therefore holds all rows for a timepoint, and the group split happens downstream
 where it is cheap (a single `df[df["group"].isin(...)]` filter) rather than upstream where
 it would require re-reading gigabytes of profile TSVs.
 
-### DRIDO example
+### Example
 
-The active DRIDO config (`alleleflux_config_1.yml`) defines:
+A made-up config defines:
 
 | Config dimension | Values |
 |---|---|
-| Timepoint combinations | `5mo_10mo`, `5mo_16mo`, `5mo_22mo` |
-| Group combinations | `1D_AL`, `2D_AL`, `20_AL`, `40_AL`, `40_20`, `2D_1D` |
-| Unique timepoints | `5mo`, `10mo`, `16mo`, `22mo` |
-| Groups | `1D`, `2D`, `20`, `40`, `AL` |
+| Timepoint combinations | `pre_mid`, `pre_post` |
+| Group combinations | `treatment_control`, `drug_control` |
+| Unique timepoints | `pre`, `mid`, `post` |
+| Groups | `treatment`, `drug`, `control` |
 
 **Cache-write jobs (per MAG):**
 
 | Design | Formula | Jobs per MAG |
 |---|---|---|
-| Old (group-scoped) | 4 timepoints × 6 gr_combos | 24 |
-| Current (group-independent) | 4 timepoints × 1 | **4** |
+| A cache per group combination | 3 timepoints × 2 gr_combos | 6 |
+| Group-independent cache (what AlleleFlux does) | 3 timepoints × 1 | **3** |
 
-For ~274 DRIDO MAGs: 24 × 274 = 6,576 cache jobs → **4 × 274 = 1,096**.
+For 100 MAGs: 6 × 100 = 600 cache jobs → **3 × 100 = 300**. The saving grows with every
+group combination added.
 
-The four cache files per MAG hold data for *all* groups:
+The three cache files per MAG hold data for *all* groups:
 
 ```
-allele_freq_cache/5mo/MRGM_1079_5mo_allele_frequency.parquet    ← groups: 1D, 2D, 20, 40, AL
-allele_freq_cache/10mo/MRGM_1079_10mo_allele_frequency.parquet  ← same
-allele_freq_cache/16mo/MRGM_1079_16mo_allele_frequency.parquet
-allele_freq_cache/22mo/MRGM_1079_22mo_allele_frequency.parquet
+allele_freq_cache/pre/MAG_001_pre_allele_frequency.parquet    ← groups: treatment, drug, control
+allele_freq_cache/mid/MAG_001_mid_allele_frequency.parquet    ← same
+allele_freq_cache/post/MAG_001_post_allele_frequency.parquet  ← same
 ```
 
-All 6 group combinations read from these same 4 files.
+Both group combinations read from these same three files.
 
 ---
 
 ## Stage 1: Writing the Cache
 
 **Script:** `alleleflux-cache-allele-freq`
-([`scripts/analysis/allele_frequency/allele_freq_cache.py`](../../../alleleflux/scripts/analysis/allele_frequency/allele_freq_cache.py))
+(source file `alleleflux/scripts/analysis/allele_frequency/allele_freq_cache.py`)
 
 **Invoked once per `(MAG, timepoint)`.** There is no groups argument.
 
-### Example: `5mo` cache job for `MRGM_1079`
+### Example: `pre` cache job for `MAG_001`
 
 ```bash
 alleleflux-cache-allele-freq \
-    --magID       MRGM_1079 \
-    --qc_file     {OUTDIR}/QC/QC_{timepoint}/{mag}_QC.tsv \
-    --timepoint   5mo \
+    --magID       MAG_001 \
+    --qc_file     {OUTDIR}/QC/QC_pre/MAG_001_QC.tsv \
+    --timepoint   pre \
     --data_type   longitudinal \
-    --output_path {OUTDIR}/allele_freq_cache/5mo/MRGM_1079_5mo_allele_frequency.parquet \
+    --output_path {OUTDIR}/allele_freq_cache/pre/MAG_001_pre_allele_frequency.parquet \
     --cpus        8
 ```
 
@@ -123,7 +124,7 @@ the Stage 1 cache job reads it directly to get its sample list.
 ## Stage 2: Filtering to a Group Combination
 
 **Script:** `alleleflux-allele-freq`
-([`scripts/analysis/allele_frequency/allele_freq.py`](../../../alleleflux/scripts/analysis/allele_frequency/allele_freq.py))
+(source file `alleleflux/scripts/analysis/allele_frequency/allele_freq.py`)
 
 **Invoked once per `(MAG, tp_combo, gr_combo)`.** Receives `--groups` to filter the cache.
 
@@ -133,39 +134,39 @@ Both jobs below read the **same two Parquet cache files** but produce different 
 because `--groups` selects different rows.
 
 ```bash
-# Combination: 5mo_10mo vs 1D_AL
+# Combination: pre_mid vs treatment_control
 alleleflux-allele-freq \
-    --magID       MRGM_1079 \
-    --cache_files {OUTDIR}/allele_freq_cache/5mo/MRGM_1079_5mo_allele_frequency.parquet \
-                  {OUTDIR}/allele_freq_cache/10mo/MRGM_1079_10mo_allele_frequency.parquet \
+    --magID       MAG_001 \
+    --cache_files {OUTDIR}/allele_freq_cache/pre/MAG_001_pre_allele_frequency.parquet \
+                  {OUTDIR}/allele_freq_cache/mid/MAG_001_mid_allele_frequency.parquet \
     --data_type   longitudinal \
-    --groups      1D AL \
-    --output_dir  {OUTDIR}/allele_analysis/allele_analysis_5mo_10mo-1D_AL/
+    --groups      treatment control \
+    --output_dir  {OUTDIR}/allele_analysis/allele_analysis_pre_mid-treatment_control/
 
-# Combination: 5mo_10mo vs 2D_AL (same cache files, different --groups)
+# Combination: pre_mid vs drug_control (same cache files, different --groups)
 alleleflux-allele-freq \
-    --magID       MRGM_1079 \
-    --cache_files {OUTDIR}/allele_freq_cache/5mo/MRGM_1079_5mo_allele_frequency.parquet \
-                  {OUTDIR}/allele_freq_cache/10mo/MRGM_1079_10mo_allele_frequency.parquet \
+    --magID       MAG_001 \
+    --cache_files {OUTDIR}/allele_freq_cache/pre/MAG_001_pre_allele_frequency.parquet \
+                  {OUTDIR}/allele_freq_cache/mid/MAG_001_mid_allele_frequency.parquet \
     --data_type   longitudinal \
-    --groups      2D AL \
-    --output_dir  {OUTDIR}/allele_analysis/allele_analysis_5mo_10mo-2D_AL/
+    --groups      drug control \
+    --output_dir  {OUTDIR}/allele_analysis/allele_analysis_pre_mid-drug_control/
 ```
 
 ### How `--groups` is applied
 
 ```python
-# allele_freq.py (Stage 2) — immediately after loading the cache
-if args.groups:
-    allele_df["group"] = allele_df["group"].astype(str)
-    allele_df = allele_df[allele_df["group"].isin(args.groups)].reset_index(drop=True)
-    logger.info(f"Filtered cache to groups {args.groups}: {before:,} -> {len(allele_df):,} rows.")
+# allele_freq.py (Stage 2), load_cache_files(): applied to each cache file as it is read
+if groups is not None:
+    mask = pc.is_in(table.column("group"), value_set=pa.array(list(groups)))
+    table = table.filter(mask)
 ```
 
-The cache holds rows for `1D`, `2D`, `20`, `40`, `AL`. When `--groups 1D AL` is passed,
-rows for `2D`, `20`, and `40` are dropped before any frequency diff computation. The
-downstream diff, aggregation, and output Parquet files are all computed on the filtered
-frame — there is no cross-group contamination.
+The cache holds rows for `treatment`, `drug` and `control`. When `--groups treatment control`
+is passed, the `drug` rows are dropped as each file is read, before any frequency diff
+computation, so they never take up memory. The downstream diff, aggregation, and output
+Parquet files are all computed on the filtered frame — there is no cross-group
+contamination.
 
 The `groups_arg` in `allele_analysis.smk` is built directly from the Snakemake wildcard:
 
@@ -173,8 +174,8 @@ The `groups_arg` in `allele_analysis.smk` is built directly from the Snakemake w
 # rules/allele_analysis.smk
 params:
     groups_arg = lambda wildcards: "--groups " + " ".join(wildcards.groups.split("_"))
-    # e.g. wildcards.groups = "1D_AL"  →  "--groups 1D AL"
-    # e.g. wildcards.groups = "2D_AL"  →  "--groups 2D AL"
+    # e.g. wildcards.groups = "treatment_control"  →  "--groups treatment control"
+    # e.g. wildcards.groups = "drug_control"       →  "--groups drug control"
 ```
 
 ---
@@ -239,33 +240,33 @@ the comparisons a MAG is eligible in.
 
 ## End-to-End: One Combination
 
-For `allele_analysis` of `(MRGM_1079, 5mo_22mo, 1D_AL)`:
+For `allele_analysis` of `(MAG_001, pre_post, treatment_control)`:
 
 ```
-allele_analysis (MRGM_1079, 5mo_22mo, 1D_AL)
-    reads  → allele_freq_cache/5mo/MRGM_1079_5mo_allele_frequency.parquet   (all groups)
-    reads  → allele_freq_cache/22mo/MRGM_1079_22mo_allele_frequency.parquet (all groups)
-    filter → --groups 1D AL  (drops rows for 2D, 20, 40)
-    writes → allele_analysis/allele_analysis_5mo_22mo-1D_AL/
-               MRGM_1079_allele_frequency_changes_mean.parquet
-               MRGM_1079_allele_frequency_changes_no_zero-diff.parquet
+allele_analysis (MAG_001, pre_post, treatment_control)
+    reads  → allele_freq_cache/pre/MAG_001_pre_allele_frequency.parquet    (all groups)
+    reads  → allele_freq_cache/post/MAG_001_post_allele_frequency.parquet  (all groups)
+    filter → --groups treatment control  (drops the drug rows)
+    writes → allele_analysis/allele_analysis_pre_post-treatment_control/
+               MAG_001_allele_frequency_changes_mean.parquet
+               MAG_001_allele_frequency_changes_no_zero-diff.parquet
 
-allele_freq_cache (MRGM_1079, 5mo)        ← shared by all 6 gr_combos + 3 tp_combos
-    qc     → QC/QC_{timepoint}/{mag}_QC.tsv   (the QC table of this same timepoint)
-    filter → time == "5mo"
-    writes → allele_freq_cache/5mo/MRGM_1079_5mo_allele_frequency.parquet
+allele_freq_cache (MAG_001, pre)          ← shared by both gr_combos and both tp_combos
+    qc     → QC/QC_pre/MAG_001_QC.tsv     (the QC table of this same timepoint)
+    filter → time == "pre"
+    writes → allele_freq_cache/pre/MAG_001_pre_allele_frequency.parquet
 
-allele_freq_cache (MRGM_1079, 22mo)
-    qc     → QC/QC_{timepoint}/{mag}_QC.tsv   (the QC table of this same timepoint)
-    filter → time == "22mo"
-    writes → allele_freq_cache/22mo/MRGM_1079_22mo_allele_frequency.parquet
+allele_freq_cache (MAG_001, post)
+    qc     → QC/QC_post/MAG_001_QC.tsv    (the QC table of this same timepoint)
+    filter → time == "post"
+    writes → allele_freq_cache/post/MAG_001_post_allele_frequency.parquet
 ```
 
-**Cache reuse in practice:** when `allele_analysis_5mo_10mo-1D_AL` runs first, it builds
-the `5mo` and `10mo` cache files. When `allele_analysis_5mo_22mo-1D_AL` runs next,
-Snakemake sees `5mo` already exists and skips that cache job — only `22mo` is built.
-When `allele_analysis_5mo_22mo-2D_AL` runs after, both `5mo` and `22mo` already exist —
-no additional cache writes, just reads and a different `--groups` filter.
+**Cache reuse in practice:** when `allele_analysis_pre_mid-treatment_control` runs first, it
+builds the `pre` and `mid` cache files. When `allele_analysis_pre_post-treatment_control`
+runs next, Snakemake sees `pre` already exists and skips that cache job — only `post` is
+built. When `allele_analysis_pre_post-drug_control` runs after, both `pre` and `post`
+already exist — no additional cache writes, just reads and a different `--groups` filter.
 
 ---
 
@@ -278,21 +279,21 @@ no additional cache writes, just reads and a different `--groups` filter.
 │       └── {mag}_QC.tsv
 │
 ├── allele_freq_cache/                 ← group-independent; shared across all gr_combos
-│   ├── 5mo/
-│   │   └── MRGM_1079_5mo_allele_frequency.parquet
-│   ├── 10mo/
-│   │   └── MRGM_1079_10mo_allele_frequency.parquet
-│   ├── 16mo/
-│   │   └── MRGM_1079_16mo_allele_frequency.parquet
-│   └── 22mo/
-│       └── MRGM_1079_22mo_allele_frequency.parquet
+│   ├── pre/
+│   │   └── MAG_001_pre_allele_frequency.parquet
+│   ├── mid/
+│   │   └── MAG_001_mid_allele_frequency.parquet
+│   └── post/
+│       └── MAG_001_post_allele_frequency.parquet
 │
 └── allele_analysis/                   ← one directory per (tp_combo, gr_combo)
-    ├── allele_analysis_5mo_10mo-1D_AL/
-    │   └── MRGM_1079_allele_frequency_changes_mean.parquet
-    ├── allele_analysis_5mo_10mo-2D_AL/
-    │   └── MRGM_1079_allele_frequency_changes_mean.parquet
-    └── allele_analysis_5mo_10mo-20_AL/
+    ├── allele_analysis_pre_mid-treatment_control/
+    │   └── MAG_001_allele_frequency_changes_mean.parquet
+    ├── allele_analysis_pre_mid-drug_control/
+    │   └── MAG_001_allele_frequency_changes_mean.parquet
+    ├── allele_analysis_pre_post-treatment_control/
+    │   └── ...
+    └── allele_analysis_pre_post-drug_control/
         └── ...
 ```
 
@@ -316,9 +317,9 @@ aggregating. It does not use `load_allele_freq_inputs` for the concatenation ste
 
 | File | Role |
 |---|---|
-| [`shared/common.smk`](../../../alleleflux/smk_workflow/alleleflux_pipeline/shared/common.smk) | `get_timepoint_qc_file`, `get_allele_freq_cache_path`, `CACHE_TIMEPOINTS` (every timepoint that gets QC and caches) |
-| [`shared/dynamic_targets.smk`](../../../alleleflux/smk_workflow/alleleflux_pipeline/shared/dynamic_targets.smk) | `_cache_universe`: which (MAG, timepoint) cache files a run builds and each consumer reads |
-| [`rules/allele_analysis.smk`](../../../alleleflux/smk_workflow/alleleflux_pipeline/rules/allele_analysis.smk) | `allele_freq_cache` rule (Stage 1), `allele_analysis` rule (Stage 2) |
-| [`scripts/analysis/allele_frequency/allele_freq_cache.py`](../../../alleleflux/scripts/analysis/allele_frequency/allele_freq_cache.py) | Stage 1: reads profiles for all groups at one timepoint, writes Parquet |
-| [`scripts/analysis/allele_frequency/allele_freq.py`](../../../alleleflux/scripts/analysis/allele_frequency/allele_freq.py) | Stage 2: loads cache, applies `--groups` filter, computes diffs |
-| [`scripts/utilities/utilities.py`](../../../alleleflux/scripts/utilities/utilities.py) | `load_allele_freq_inputs` — Parquet/TSV format detection for downstream consumers |
+| `alleleflux/smk_workflow/alleleflux_pipeline/shared/common.smk` | `get_timepoint_qc_file`, `get_allele_freq_cache_path`, `CACHE_TIMEPOINTS` (every timepoint that gets QC and caches) |
+| `alleleflux/smk_workflow/alleleflux_pipeline/shared/dynamic_targets.smk` | `_cache_universe`: which (MAG, timepoint) cache files a run builds and each consumer reads |
+| `alleleflux/smk_workflow/alleleflux_pipeline/rules/allele_analysis.smk` | `allele_freq_cache` rule (Stage 1), `allele_analysis` rule (Stage 2) |
+| `alleleflux/scripts/analysis/allele_frequency/allele_freq_cache.py` | Stage 1: reads profiles for all groups at one timepoint, writes Parquet |
+| `alleleflux/scripts/analysis/allele_frequency/allele_freq.py` | Stage 2: loads cache, applies `--groups` filter, computes diffs |
+| `alleleflux/scripts/utilities/utilities.py` | `load_allele_freq_inputs` — Parquet/TSV format detection for downstream consumers |

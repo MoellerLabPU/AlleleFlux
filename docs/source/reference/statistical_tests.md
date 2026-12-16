@@ -1,151 +1,122 @@
 # Statistical Tests Reference
 
-Comprehensive guide to AlleleFlux's statistical testing framework and score calculations.
+This page explains the tests AlleleFlux runs at each site and how the tests become scores. Start with the table below to see which tests run on your data and which config switch turns them on. Each test then has a short section: what it compares and when to use it. The column-by-column layout of the result tables is in the [Output Files Reference](outputs.md#statistical-test-results); the fine print on the CMH test is in [Details](#details).
 
-## Overview
+## Which tests run on your data
 
-AlleleFlux provides multiple statistical tests to identify genomic positions under selection. Each test is designed for specific experimental designs and data types:
+| Test | What it compares | `single` data | `longitudinal` data | Switch (`analysis:`) |
+|---|---|---|---|---|
+| **Two-sample unpaired** (Welch t-test, Mann-Whitney U) | The two groups, as independent samples | Yes | Yes | `use_significance_tests` |
+| **Two-sample paired** (paired t-test, Wilcoxon signed-rank) | The two groups, matched replicate by replicate | Yes | Yes | `use_significance_tests` |
+| **LMM** (linear mixed model) | The two groups, with a random effect per replicate | Yes | Yes | `use_lmm` |
+| **CMH** (Cochran-Mantel-Haenszel) | Base counts of the two groups, stratified by replicate | Yes | Yes | `use_cmh` |
+| **Single-sample** (one-sample t-test, Wilcoxon signed-rank) | One group's change against zero | No | Yes | `use_significance_tests` |
+| **LMM across time** | One group's earlier against later samples | No | Yes | `use_lmm` |
+| **CMH across time** | One group's earlier against later base counts | No | Yes | `use_cmh` |
 
-- **Between-group tests**: Compare allele frequencies between experimental groups (e.g., treatment vs. control)
-- **Within-group tests**: Analyze changes within a single group over time
-- **Longitudinal tests**: Account for repeated measures from the same individuals
-
-:::{tip}
-Enable tests in your config file under the `analysis` section:
+- **Between-group tests** (the first four) give **divergence** scores.
+- **Within-group tests** (the last three) give **parallelism** scores, one per group. `analysis.run_within_group_tests: false` switches them all off.
+- On **longitudinal** data every between-group test compares each replicate's change from the earlier to the later timepoint. On **single** data it compares allele frequencies.
 
 ```yaml
 analysis:
-  use_significance_tests: true  # Two-sample and single-sample tests
-  use_lmm: true                 # Linear Mixed Models
-  use_cmh: true                 # Cochran-Mantel-Haenszel
+  use_significance_tests: true  # two-sample and single-sample tests
+  use_lmm: true                 # linear mixed models: only when each replicate appears in both groups
+  use_cmh: true                 # Cochran-Mantel-Haenszel tests
 ```
 
-:::
+Switch `use_lmm` off when each replicate belongs to one group only: see [When the mixed model can be used](../examples/use_cases.md#when-the-mixed-model-can-be-used).
 
-## Summary of Available Tests
+## Choose tests for your design
 
-| Test Type | Data Type | Use Case | Paired Samples? |
-| --------- | --------- | -------- | --------------- |
-| **Two-Sample Unpaired** | Single or Longitudinal | Independent samples, different individuals per group | No |
-| **Two-Sample Paired** | Longitudinal | Same individuals across timepoints/conditions | Yes |
-| **LMM** | Longitudinal | Repeated measures with subject-level variation | Yes |
-| **CMH** | Longitudinal | Stratified categorical analysis | Yes |
-| **Single-Sample** | Longitudinal | Deviation from reference within one group | N/A |
-| **LMM Across Time** | Longitudinal | Within-group temporal changes | Yes |
-| **CMH Across Time** | Longitudinal | Within-group categorical changes over time | Yes |
+| Your data | Tests to read first |
+|-----------|-----------------|
+| Independent samples, one timepoint | Two-sample unpaired |
+| Independent samples, several timepoints | Two-sample unpaired (on the changes) |
+| Replicates matched across the two groups (for example shared cages) | Two-sample paired, LMM |
+| Several independent replicates per group | CMH |
+| Change inside one group over time | Single-sample, CMH across time |
 
----
+- **Matched replicates**: if the same replicate appears in both groups, use the paired tests or the LMM.
+- **Non-normal data**: the rank tests (Mann-Whitney, Wilcoxon) are more robust.
+- **Strata**: CMH controls for replicates by stratifying on them.
+- **Power**: paired tests usually have more power than unpaired ones when the pairing is real.
 
-## Between-Group Tests
+## Between-group tests
 
-### Two-Sample Unpaired Tests
+### Two-sample unpaired tests
 
-**When to use:**
+**Use when** the two groups hold different, independent replicates (for example treatment mice A, B, C and control mice D, E, F).
 
-- You have **independent samples** from different individuals in each group
-- Example: Treatment group (individuals A, B, C) vs. Control group (individuals D, E, F)
+- **Welch's t-test** (unequal variances) and **Mann-Whitney U test**, two-sided, for each of the four bases.
+- On longitudinal data the same two tests also run on the **absolute** change (`_abs`): does the size of the change differ, whatever its direction?
 
-**Tests performed:**
+### Two-sample paired tests
 
-- **Independent t-test**: Parametric test assuming normal distribution
-- **Mann-Whitney U test**: Non-parametric alternative, robust to outliers
+**Use when** each replicate appears in both groups (for example a cage that holds one mouse of each group).
 
-**Score calculation:**
+- Replicates present in **both** groups form the pairs; the site needs at least `quality_control.min_sample_num` pairs.
+- **Paired t-test** and **Wilcoxon signed-rank test**, for each of the four bases; longitudinal data also gets the `_abs` versions.
 
-```
-Score (%) = (Number of Significant Sites / Total Sites) × 100
-```
+### Linear mixed models (LMM)
 
-Where:
+**Use only** when each replicate appears in both groups; see [When the mixed model can be used](../examples/use_cases.md#when-the-mixed-model-can-be-used).
 
-- **Significant sites**: Positions where p-value < threshold (default 0.05) for either t-test or Mann-Whitney
-- **Total sites**: All positions analyzed after QC and preprocessing
+- Models the allele frequency (single data) or its change (longitudinal data) with the group as a fixed effect and a random intercept per replicate.
+- Longitudinal data also gets an `_abs` model on the absolute change.
 
-**Interpretation:**
+### Cochran-Mantel-Haenszel (CMH) test
 
-- Higher scores indicate more positions showing differential allele frequencies between groups
-- Suggests stronger parallel evolution or selection
+**Use when** you have several independent replicates and want allele differences that agree across them.
 
----
+- Compares the base counts of the two groups, stratified by replicate.
+- A replicate counts only when both groups have reads for it at the site; the site needs at least `quality_control.min_sample_num` such replicates. The rules are in [Details](#cmh-which-replicates-and-bases-enter-the-test).
+- On longitudinal data the test runs once per timepoint, so each site has two rows, told apart by `timepoint_analyzed`.
 
-### Two-Sample Paired Tests
+## Within-group tests (longitudinal data)
 
-**When to use:**
+These tests look at **one group** at a time.
 
-- You have **paired samples** from the same individuals at different timepoints or conditions
-- Example: Same individuals sampled before (pre) and after (post) treatment
+### Single-sample test
 
-**Tests performed:**
+- **One-sample t-test** and **Wilcoxon signed-rank test** of each replicate's mean change (later minus earlier) against zero.
+- A site is tested when the group has at least `quality_control.min_sample_num` replicates there.
 
-- **Paired t-test**: Parametric test on paired differences
-- **Wilcoxon signed-rank test**: Non-parametric paired test
+### LMM across time
 
-**Score calculation:**
+- Compares one group's earlier and later samples, with time as the fixed effect and a random intercept per replicate.
 
-```
-Score (%) = (Number of Significant Sites / Total Sites) × 100
-```
+### CMH across time
 
-Where:
+- The two timepoints take the place of the two groups. A replicate counts at a site only when it has reads at **both** timepoints there.
 
-- **Significant sites**: Positions where p-value < threshold for either paired test
-- **Total sites**: All positions analyzed
+## How scores are calculated
 
-**Advantages over unpaired:**
+A score is the share of a MAG's tested sites that are significant, in percent:
 
-- Controls for individual-level variation
-- More statistical power when samples are truly paired
-
----
-
-### Linear Mixed Models (LMM)
-
-**When to use:**
-
-- Longitudinal data with **repeated measurements** from the same individuals
-- Want to account for **subject-level random effects**
-- **Only** when each replicate appears in both groups; see [When the mixed model can be used](../examples/use_cases.md#when-the-mixed-model-can-be-used)
-- Complex experimental designs with multiple timepoints
-
-**What it does:**
-
-- Models allele frequency changes with group as a fixed effect
-- Includes random intercepts for each subject (individual)
-- Accounts for correlation between measurements from the same individual
-
-**Score calculation:**
-
-```
-Score (%) = (Number of Significant Sites / Total Sites) × 100
+```text
+Score (%) = significant sites / tested sites × 100
 ```
 
-Where:
+- **Per test variant.** Each variant gets its own score: `tTest`, `Wilcoxon`, `tTest_abs`, `MannWhitney`, `LMM`, `CMH`, and so on.
+- **Significant site**: the p-value of at least one of its four bases is below `statistics.p_value_threshold` (default 0.05).
+- **Raw p-values.** Scores use the per-site p-values of the test tables, not the FDR-corrected q-values.
+- **Tested sites**: the sites with a p-value for that variant.
 
-- **Significant sites**: Positions where LMM p-value < threshold
-- **Total sites**: All positions analyzed
+**The exception: CMH between groups on longitudinal data.** This score counts the sites that became significant at the later timepoint (the focus timepoint):
 
-**Advantages:**
+```text
+Score (%) = sites significant at the later timepoint but not at the earlier one
+            / sites tested at both timepoints × 100
+```
 
-- Properly handles repeated measures structure
-- More robust to missing data
-- Can model complex covariance structures
+On single data the CMH score uses the standard formula above. The CMH across-time score does too.
 
----
+The score tables hold `total_sites_per_group_{test}`, `significant_sites_per_group_{test}` and `score_{test} (%)` for each variant. The CMH table of longitudinal data also has `focus_timepoint`. Column details: [Score Files](outputs.md#score-files).
 
-### Cochran-Mantel-Haenszel (CMH) Test
+## Details
 
-**When to use:**
-
-- Testing association between group and allele while **controlling for strata** (e.g., subjects or timepoints)
-- Categorical/stratified longitudinal data
-- Want to detect consistent directional changes across strata
-
-**What it does:**
-
-- Tests association between group and allele frequency controlling for replicate/timepoint
-- Detects consistent allele frequency differences across strata
-
-**Which replicates enter the test at a site:**
+### CMH: which replicates and bases enter the test
 
 The strata are the replicates. A replicate is a *pair* at a site only when **both** groups have a row for it at that site. A row means a sample of that replicate has reads at the position. A replicate with reads in one group and nothing in the other is not a pair and is left out. The site is tested only when at least `quality_control.min_sample_num` pairs remain, and the result's `num_pairs` column reports how many were used.
 
@@ -166,190 +137,37 @@ Example: one site, replicates `r1` to `r4`, `min_sample_num` 4.
 
 Two further filters apply after pairing: the site needs at least two bases with reads, and a pair whose total read count over those bases is 1 or less is dropped (the floor is checked again afterwards).
 
-**Score calculation (DIFFERENT from other tests):**
+For CMH across time, the two timepoints take the place of the two groups, and a replicate is a pair only when it has a row at **both** timepoints.
 
-CMH uses **differential significance** between timepoints:
+### CMH score on longitudinal data, step by step
 
 ```text
-1. Identify common sites: Positions present in BOTH timepoints
-2. Count differential sites: Sites significant in focus timepoint 
-   BUT NOT in the other timepoint
-3. Score (%) = (Differential Significant Sites / Common Sites) × 100
-```
-
-**Detailed formula:**
-
-```
 Let:
-  S_focus = {sites where p_CMH < threshold at focus timepoint}
-  S_other = {sites where p_CMH < threshold at other timepoint}
-  S_common = {sites present in both timepoints}
+  S_focus  = {sites where p_value_CMH < threshold at the focus (later) timepoint}
+  S_other  = {sites where p_value_CMH < threshold at the other timepoint}
+  S_common = {sites present at both timepoints}
 
 Differential sites = (S_focus - S_other) ∩ S_common
 Score (%) = |Differential sites| / |S_common| × 100
 ```
 
-**Interpretation:**
+- It measures the **share of shared sites** that became significant only at the focus timepoint.
+- High scores mean strong selection specific to the later timepoint.
+- Unlike the other scores it is **directional**: the focus is always the `later` timepoint of the `timepoints_combinations` entry. For `earlier: pre`, `later: post`, the focus is `post`.
 
-- Measures the **percentage of shared sites** that became significant only at the focus timepoint
-- High scores indicate strong timepoint-specific selection
-- Unlike other tests, this is **directional**: it matters which timepoint is the focus
-
-**Focus timepoint:**
-
-- The focus timepoint represents the **derived** or **later** state
-- Always choose the **endpoint** or **later timepoint** as focus
-- Example: For the pair `earlier: pre`, `later: post`, the focus is `post`
-
----
-
-## Within-Group Tests
-
-These tests analyze changes **within a single experimental group** over time.
-
-### Single-Sample Test
-
-**When to use:**
-
-- Testing if allele frequencies **deviate from the reference** within one group
-- Longitudinal data where you want to test each group separately
-
-**Test performed:**
-
-- **One-sample t-test**: Tests if mean allele frequency differs from 0 (reference state)
-
-**Score calculation:**
-
-```
-Score (%) = (Number of Significant Sites / Total Sites) × 100
-```
-
-**Interpretation:**
-
-- Identifies positions evolving away from reference within a single group
-
----
-
-### LMM Across Time
-
-**When to use:**
-
-- Within-group temporal changes with repeated measures
-- Want to test if a single group shows significant change over time
-
-**Score calculation:**
-
-```
-Score (%) = (Number of Significant Sites / Total Sites) × 100
-```
-
----
-
-### CMH Across Time
-
-**When to use:**
-
-- Within-group categorical changes over time
-- Stratified analysis within one group
-
-The two timepoints take the place of the two groups, and the pairing rule is the same as for the between-group CMH test above: a replicate is a pair at a site only when it has a row at **both** timepoints at that site.
-
-**Score calculation:**
-
-```
-Score (%) = (Number of Significant Sites / Total Sites) × 100
-```
-
----
-
-## General Score Calculation Details
-
-### For Most Tests (Non-CMH)
-
-The standard score formula applies to:
-
-- Two-sample unpaired
-- Two-sample paired
-- LMM
-- Single-sample
-- LMM across time
-- CMH across time
-
-**Formula:**
+### Standard score, step by step
 
 ```python
-# For each test type:
-for test_name in test_types:
-    significant_sites = count(p_value < threshold)
-    total_sites = count(all_analyzed_positions)
-    score = (significant_sites / total_sites) * 100
+# For each test variant (tTest, Wilcoxon, tTest_abs, ...):
+for test_name, p_value_columns in test_variants.items():
+    tested = sites with a p-value in any of p_value_columns
+    significant = tested sites where any of p_value_columns < threshold
+    score = len(significant) / len(tested) * 100
 ```
 
-**Output columns:**
+### Configuration examples
 
-- `total_sites_per_group_{test}`: Total positions analyzed
-- `significant_sites_per_group_{test}`: Count passing threshold
-- `score_{test} (%)`: Percentage of significant sites
-
-### For CMH (Between-Group)
-
-**Special differential calculation:**
-
-```python
-# Load CMH results for both timepoints
-df_tp1 = load_cmh_results(timepoint1)
-df_tp2 = load_cmh_results(timepoint2)
-
-# Find common positions
-common_sites = set(df_tp1[['contig','position']]) & set(df_tp2[['contig','position']])
-
-# Identify significant sites at each timepoint
-sig_focus = {(c,p) for c,p in focus_df if p_value_CMH < threshold}
-sig_other = {(c,p) for c,p in other_df if p_value_CMH < threshold}
-
-# Differential: significant in focus BUT NOT in other
-differential = (sig_focus - sig_other) & common_sites
-
-# Calculate score
-score = (len(differential) / len(common_sites)) * 100
-```
-
-**Output columns:**
-
-- `focus_timepoint`: Which timepoint was designated as focus
-- `total_sites_per_group_CMH`: Number of common sites across both timepoints
-- `significant_sites_per_group_CMH`: Differential significant sites
-- `score_CMH (%)`: Percentage
-
----
-
-## Choosing the Right Test
-
-### Decision Table
-
-| Your Data | Recommended Test |
-|-----------|-----------------|
-| Independent samples, one timepoint | Two-Sample Unpaired |
-| Independent samples, multiple timepoints | Two-Sample Unpaired (on changes) |
-| Paired samples, simple comparison | Two-Sample Paired |
-| Paired samples, repeated measures | LMM |
-| Stratified categorical data | CMH |
-| Within-group deviation from reference | Single-Sample |
-| Within-group temporal changes | LMM Across Time |
-
-### Key Considerations
-
-1. **Sample pairing**: If the same individuals are measured multiple times, use paired tests or LMM
-2. **Data distribution**: For non-normal data, non-parametric tests (Mann-Whitney, Wilcoxon) are more robust
-3. **Repeated measures**: LMM properly accounts for correlation between repeated measurements
-4. **Stratification**: CMH is ideal when you want to control for strata (subjects, timepoints)
-5. **Statistical power**: Paired tests generally have more power than unpaired when pairing is valid
-
----
-
-## Configuration Examples
-
-### Enable all tests (recommended)
+**Every test** (only for designs where each replicate appears in both groups):
 
 ```yaml
 analysis:
@@ -358,18 +176,16 @@ analysis:
   use_cmh: true
 ```
 
-Switch `use_lmm` off when each replicate belongs to one group only: see [When the mixed model can be used](../examples/use_cases.md#when-the-mixed-model-can-be-used).
-
-### Between-group comparison only
+**Two-sample and single-sample tests only**:
 
 ```yaml
 analysis:
-  use_significance_tests: true  # two-sample tests
+  use_significance_tests: true
   use_lmm: false
   use_cmh: false
 ```
 
-### Focus on LMM and CMH
+**LMM and CMH only**:
 
 ```yaml
 analysis:
@@ -378,10 +194,8 @@ analysis:
   use_cmh: true
 ```
 
----
-
 ## See Also
 
-- [Configuration Reference](configuration.md) - Full config options
-- [Output Files Reference](outputs.md) - Understanding test outputs
-- [Interpreting Results](../usage/interpreting_results.md) - How to interpret scores
+- [Configuration Reference](configuration.md): all config options
+- [Output Files Reference](outputs.md): the test result tables
+- [Interpreting Results](../usage/interpreting_results.md): how to read the scores
